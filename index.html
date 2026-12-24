@@ -42,7 +42,7 @@ background:repeating-conic-gradient(from 0deg,#fff0 0deg 5deg,#fff9 5.4deg,#fff0
 -webkit-mask-image:radial-gradient(ellipse at center,#0000 45%,#000 90%);mask-image:radial-gradient(ellipse at center,#0000 45%,#000 90%)}
 #hud span{background:#0b163099;border:1px solid #fff3;border-radius:999px;padding:5px 12px;font-variant-numeric:tabular-nums;font-size:14px;white-space:nowrap}
 #hud{align-items:flex-start}
-#ability{top:calc(52px + env(safe-area-inset-top,0px))}
+#ability{top:50%;margin-top:-38px;width:76px;height:76px;right:calc(16px + env(safe-area-inset-right,0px))}
 #menu{justify-content:safe center;background:radial-gradient(circle at 50% 20%,#27407ae8,#0b1630f2 70%)}
 h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
 #menu button{border:0;border-radius:12px;padding:12px 22px;font-weight:800;box-shadow:0 4px 0 #0006;transition:transform .08s,filter .15s}
@@ -77,9 +77,9 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
     <tr><td>Wallride</td><td colspan="2">Jump beside an orange wall or platform edge, hold forward. Leaving the wall boosts you</td></tr>
     <tr><td>Slide-jump boost</td><td colspan="2">Jump during a slide or just after it</td></tr>
     <tr><td>Jump pad</td><td colspan="2">Run onto a pink pad</td></tr>
-    <tr><td>Use ability</td><td>E or click</td><td>Icon, top right</td></tr>
-    <tr><td>Homing missile</td><td colspan="2">Look at a runner until the red ring shows, then fire. Slows only that runner</td></tr>
-    <tr><td>Grappling hook</td><td colspan="2">Pulls you to the runner or orange wall in the yellow ring. Jump to let go with your speed</td></tr>
+    <tr><td>Use ability</td><td>E or click</td><td>Icon, center right</td></tr>
+    <tr><td>Homing missile</td><td colspan="2">Look at a runner until the red ring shows, then fire. Slows only that runner. No ring: flies straight</td></tr>
+    <tr><td>Grappling hook</td><td colspan="2">Pulls you to the runner or orange wall in the yellow ring, or whatever you look at. Jump to let go with your speed</td></tr>
     <tr><td>Boost</td><td colspan="2">A quick burst of speed. Yellow boost tiles are even stronger</td></tr>
     <tr><td>Back to checkpoint</td><td>R</td><td>Fall off</td></tr>
   </table>
@@ -250,9 +250,11 @@ function box(x,y,bz,w,ht,d,color,kind='tile'){
   const wall=kind==='wall',b={x,y,z:bz,w,h:ht,d,wall,wallride:wall||ht<=1.5};boxes.push(b);return b;
 }
 // place things relative to the end of the course, without moving it
-const plat=(x,from,len,width=4,dy=0)=>box(x,h+dy-.5,z-from-len/2,width,1,len,THEMES[level].tile);
+let spots=[],platCount=0; // where extra ability pickups go
+const spot=b=>{spots.push({x:b.x,y:b.y+b.h/2,z:b.z});return b};
+const plat=(x,from,len,width=4,dy=0)=>{const b=box(x,h+dy-.5,z-from-len/2,width,1,len,THEMES[level].tile);if(++platCount%3===0)spot(b);return b};
 const wall=(x,from,len,dy=0)=>box(x,h+dy+2,z-from-len/2,.6,7,len,0xff8a1f,'wall');
-const beam=(x,from,width=4)=>box(x,h+2.3,z-from,width,2,1,0xff3d5a,'hazard');
+const beam=(x,from,width=4,dy=0)=>box(x,h+dy+2.3,z-from,width,2,1,0xff3d5a,'hazard');
 function floor(len,width=8){plat(0,0,len,width);z-=len}
 function pad(len=10){checks.push({z,y:h,x:curveX(z-len/2)});box(0,h-.5,z-len/2,12,1,len,0x4fd1a5);z-=len}
 // m mirrors a section left to right
@@ -280,7 +282,7 @@ const columns=(m=1)=>{for(const [side,from] of [[1,-2],[-1,9],[1,20],[-1,31]])bo
 const jumpPad=(x,from,dy=0)=>{const b=box(x,h+dy+.1,z-from-1,3,.2,2,0xff3df0,'glow');b.jump=true;b.wallride=false;
   const a=new THREE.Mesh(new THREE.TorusGeometry(.8,.12,8,24),MATS.glow);a.userData={bake:'glow',color:0xffffff};a.rotation.x=Math.PI/2;a.position.set(b.x,h+dy+.3,b.z);course.add(a)};
 // wall that lines up with the platforms at distance `at`, even where the course curves
-const lined=(x,from,len,at)=>wall(x+curveX(z-at)-curveX(z-from-len/2),from,len);
+const lined=(x,from,len,at,dy=0)=>wall(x+curveX(z-at)-curveX(z-from-len/2),from,len,dy);
 // three paths: stepping platforms in the middle, wall runs on the left, jump pad to a high lane on the right
 const triple=(m=1)=>{for(const from of [4,19,34])plat(0,from,10,3.5);
   lined(-7*m,-1,20,3);lined(-3.6*m,18,22,22);
@@ -298,14 +300,28 @@ const forkLeap=(m=1)=>{plat(-9*m,3,9);plat(-14*m,16,9);plat(-9*m,29,8);plat(4*m,
 // split C: a high narrow beam, or a low slide lane with ground gaps
 const forkHigh=(m=1)=>{plat(4*m,4,4,3,1.1);plat(5*m,12,25,1.2,2);plat(-5*m,4,13,5);plat(-5*m,22,13,5);beam(-5*m,11,5);beam(-5*m,29,5);z-=40;pad()};
 
-const boost=(x,from)=>{box(x,h-.5,z-from-2,4,1,4,0xffe14d,'boost').boost=true}; // one strong 4 m tile
+const boost=(x,from,dy=0)=>{box(x,h+dy-.5,z-from-2,4,1,4,0xffe14d,'boost').boost=true}; // one strong 4 m tile
 // split D: easy platforms with small gaps, or tiny pillars that pay off with a boost tile
 const gauntlet=(m=1)=>{for(const from of [4,14,24,34,44])plat(-9*m,from,11);
   plat(6*m,5,4.5,3.5);plat(8.5*m,13,4.5,3.5);plat(5.5*m,21,4.5,3.5);boost(7*m,28);plat(7*m,32,25);z-=60;pad()};
+// stairs you can run straight up or down: n steps, moving sideways from x to x2
+const stairs=(x,x2,from,n,rise,dy=0,width=4)=>{for(let i=0;i<n;i++)box(x+(x2-x)*i/(n-1),h+dy+rise*(i+1)-.5,z-from-i*1.5-.75,width,1,1.5,THEMES[level].tile)};
+// the big split: one way climbs, the other dives, and each of them splits again
+const upDown=(m=1)=>{
+  const U=4.76,D=-4.9;
+  stairs(-3.5*m,-8*m,0,14,.34);spot(plat(-8*m,21,8,6,U));                 // UP
+  spot(plat(-12*m,32,6,3.5,U+1));plat(-12*m,42,6,3.5,U+2);spot(plat(-11*m,52,8,3.5,U+2)); // up A: hop higher
+  lined(-5.5*m,28,23,27,U);spot(plat(-7.5*m+curveX(z-27)-curveX(z-57),53,8,5,U));         // up B: wall run
+  stairs(3.5*m,8*m,0,14,-.35);spot(plat(8*m,21,8,6,D));                   // DOWN
+  boost(10.5*m,29,D);spot(plat(10.5*m,33,11,4,D));beam(10.5*m,41,4,D);    // down A: boost, slide, run back up
+  plat(10.5*m,46.5,.5,4,D);stairs(10.5*m,6*m,47,14,.35,D);
+  plat(4.5*m,31,5,3,D);spot(plat(3*m,39,5,3,D+.5));plat(4.5*m,47,8,3,D+1);jumpPad(4.5*m,52,D+1);plat(2.5*m,62,5,4); // down B: stones and a jump pad
+  z-=68;pad(14);
+};
 const LEVELS=[
-  ['Rooftops',0x87b8ee,[flowRun,gaps,triple,columns,leap,()=>forkRun(),()=>gauntlet(),climb,slide,roller,walls]],
-  ['Sunset works',0xffa978,[slide,()=>forkLeap(),flowRun,()=>leap(-1),()=>columns(-1),()=>triple(-1),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag,roller]],
-  ['Night spire',0x273466,[()=>forkHigh(-1),()=>forkRun(-1),flowRun,triple,climb,columns,()=>leap(-1),()=>gauntlet(),()=>forkLeap(-1),zigzag,roller,walls]]
+  ['Rooftops',0x87b8ee,[flowRun,()=>upDown(),gaps,triple,columns,leap,()=>forkRun(),()=>gauntlet(),climb,slide,roller,walls]],
+  ['Sunset works',0xffa978,[slide,()=>upDown(-1),()=>forkLeap(),flowRun,()=>leap(-1),()=>columns(-1),()=>triple(-1),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag,roller]],
+  ['Night spire',0x273466,[()=>forkHigh(-1),()=>upDown(),()=>forkRun(-1),flowRun,triple,climb,columns,()=>leap(-1),()=>gauntlet(),()=>forkLeap(-1),zigzag,roller,walls]]
 ];
 let orbs=[];
 function shape(geo,c,x,y,sz,parent=course){const m=new THREE.Mesh(geo,MATS.flat);m.position.set(x,y,sz);m.userData={bake:'flat',color:c};parent.add(m);return m}
@@ -339,10 +355,13 @@ const ITEMS={missile:'Homing Missile',boost:'Boost',grapple:'Grappling Hook'};
 // ability tuning: distances in metres, speeds in m/s
 const MISSILE_RANGE=50,HOOK_RANGE=45,HOOK_SPEED=26,BOOST_TILE=28,BOOST_ITEM=21;
 function pickups(){
-  orbs=checks.slice(1).map((c,i)=>{
-    const kind=Object.keys(ITEMS)[i%3],color=[0xff573d,0x69d7ff,0xffd166][i%3],m=new THREE.Mesh(new THREE.OctahedronGeometry(.6),new THREE.MeshPhongMaterial({color,emissive:color,emissiveIntensity:.45,flatShading:true}));
-    m.position.set(c.x+(i%2?3:-3),c.y+1.2,c.z-6);m.castShadow=true;course.add(m);
-    return {m,kind,baseY:m.position.y};
+  const places=[];
+  for(const c of checks.slice(1))for(const side of [-3,3])places.push({x:c.x+side,y:c.y,z:c.z-6}); // two at every checkpoint
+  for(const s of spots)if(!places.some(p=>Math.hypot(p.x-s.x,p.y-s.y,p.z-s.z)<3))places.push(s);   // and more along the paths
+  const geo=new THREE.OctahedronGeometry(.6),mats=[0xff573d,0x69d7ff,0xffd166].map(color=>new THREE.MeshPhongMaterial({color,emissive:color,emissiveIntensity:.45,flatShading:true}));
+  orbs=places.map((p,i)=>{
+    const m=new THREE.Mesh(geo,mats[i%3]);m.position.set(p.x,p.y+1.2,p.z);m.castShadow=true;course.add(m);
+    return {m,kind:Object.keys(ITEMS)[i%3],baseY:m.position.y};
   });
 }
 
@@ -369,7 +388,7 @@ function loadLevel(n){
   if(course){scene.remove(course);course.traverse(o=>{if(o.geometry)o.geometry.dispose()})}
   const T=THEMES[n];hemi.color.set(T.sky);hemi.groundColor.set(T.ground);hemi.intensity=T.amb;sun.color.set(T.sun);sun.intensity=T.pow;
   course=new THREE.Group();scene.add(course);
-  boxes=[];checks=[];z=0;h=0;orbs=[];
+  boxes=[];checks=[];z=0;h=0;orbs=[];spots=[];platCount=0;
   makeSky(n);
   pad(12);
   for(const part of LEVELS[n][2])part();
@@ -521,8 +540,22 @@ const ICONS={
 function note(kind){$('item').innerHTML=ICONS[kind];clearTimeout(note.t);note.t=setTimeout(()=>$('item').innerHTML='',1200)}
 const showItem=()=>{$('ability').innerHTML=held?ICONS[held]:'';$('ability').disabled=!held;$('ability').setAttribute('aria-label',held?ITEMS[held]:'No ability')};
 // the runner closest to the middle of your view, if any is close enough
+const eyePos=()=>new THREE.Vector3(me.x,me.y+1.5,me.z);
+const lookDir=()=>{const c=Math.cos(me.pitch);return new THREE.Vector3(-Math.sin(me.yaw)*c,Math.sin(me.pitch),-Math.cos(me.yaw)*c)};
+const straight=range=>eyePos().add(lookDir().multiplyScalar(range));
+function hookStraight(){ // first platform or wall exactly where you look, or null
+  const o=eyePos(),d=lookDir();let best=HOOK_RANGE,box=null;
+  for(const b of boxes){
+    let t0=0,t1=best;
+    for(const [a,size] of [['x',b.w],['y',b.h],['z',b.d]]){const v=d[a]||1e-9,p=(b[a]-size/2-o[a])/v,q=(b[a]+size/2-o[a])/v;t0=Math.max(t0,Math.min(p,q));t1=Math.min(t1,Math.max(p,q))}
+    if(t0<=t1&&t0>3){best=t0;box=b}
+  }
+  if(!box)return null;
+  const p=straight(best-.6);if(!box.wall)p.y=box.y+box.h/2+.5; // aim just above a platform, so you land on it
+  return p;
+}
 function aimAt(kind){
-  const eye=new THREE.Vector3(me.x,me.y+1.5,me.z),cp=Math.cos(me.pitch),dir=new THREE.Vector3(-Math.sin(me.yaw)*cp,Math.sin(me.pitch),-Math.cos(me.yaw)*cp);
+  const eye=eyePos(),dir=lookDir();
   let best=null,score=-9;
   const consider=(point,id,range,cone)=>{
     const to=point.clone().sub(eye),d=to.length(),dot=to.dot(dir)/Math.max(.001,d);
@@ -537,7 +570,6 @@ function aimAt(kind){
   }
   return best;
 }
-function flash(text){$('big').textContent=text;clearTimeout(flash.t);flash.t=setTimeout(()=>{if($('big').textContent===text)$('big').textContent=''},700)}
 function sendHit(to,kind){
   const m={t:'hit',kind,round,to};
   if(isHost){const c=hostConnections.find(c=>c.playerId===to);if(c&&c.open)c.send(m)}else send(m);
@@ -545,16 +577,17 @@ function sendHit(to,kind){
 function useItem(){
   if(mode!=='race'||!held)return;
   const kind=held,aim=kind==='boost'?null:aimAt(kind);
-  if(kind!=='boost'&&!aim)return flash('No target');   // you keep the ability
   held=null;showItem();
-  if(kind==='missile')makeProjectile(0xff573d,new THREE.Vector3(me.x,me.y+1.2,me.z),aim.point,aim.id);
+  if(kind==='missile')makeProjectile(0xff573d,new THREE.Vector3(me.x,me.y+1.2,me.z),aim?aim.point:straight(MISSILE_RANGE),aim?aim.id:null);
   if(kind==='boost'){
     const v=Math.hypot(me.vx,me.vz),now=Math.min(25,Math.max(BOOST_ITEM,v+6)),dx=v>2?me.vx/v:-Math.sin(me.yaw),dz=v>2?me.vz/v:-Math.cos(me.yaw);
     me.vx=dx*Math.max(v,now);me.vz=dz*Math.max(v,now);me.extra=Math.max(me.extra,now-15);pulse(0x69d7ff);
   }
   if(kind==='grapple'){
-    me.hook={id:aim.id,point:aim.point,time:2.2};me.vy=Math.max(me.vy,4);me.ground=false;me.slide=0;
-    if(aim.id)sendHit(aim.id,'grapple');
+    const point=aim?aim.point:hookStraight();
+    if(!point){me.miss={point:straight(HOOK_RANGE),until:time+.25};return}
+    me.hook={id:aim?aim.id:null,point,time:2.2};me.vy=Math.max(me.vy,4);me.ground=false;me.slide=0;
+    if(aim&&aim.id)sendHit(aim.id,'grapple');
   }
 }
 function hit(kind){
@@ -878,7 +911,7 @@ function update(dt){
     const dx=H.point.x-me.x,dy=H.point.y-me.y-(H.id?.5:0),dz=H.point.z-me.z,d=Math.max(.01,Math.hypot(dx,dy,dz)),k=1-Math.exp(-9*dt);
     me.extra=Math.max(me.extra,HOOK_SPEED-15);me.air=1;me.wallTime=0;me.lock=0;
     if(d<(H.id?4:2)||H.time<=0||jumpQueued){
-      if(d<5){me.vz=Math.min(me.vz,-HOOK_SPEED*.85);me.vy=Math.max(me.vy,3)}
+      if(d<5&&me.vz<0){me.vz=Math.min(me.vz,-HOOK_SPEED*.85);me.vy=Math.max(me.vy,3)}
       me.hook=null;
     }else{me.vx+=(dx/d*HOOK_SPEED-me.vx)*k;me.vy+=(dy/d*HOOK_SPEED-me.vy)*k;me.vz+=(dz/d*HOOK_SPEED-me.vz)*k}
   }
@@ -925,8 +958,9 @@ function adapt(ms){
 }
 const rope=new THREE.Mesh(new THREE.BoxGeometry(.06,.06,1),new THREE.MeshBasicMaterial({color:0xffd166}));rope.visible=false;rope.frustumCulled=false;scene.add(rope);
 function drawAim(){
-  rope.visible=!!me.hook&&mode==='race';
-  if(rope.visible){const a=camera.position.clone();a.y-=.45;const b=me.hook.point;rope.position.copy(a).add(b).multiplyScalar(.5);rope.scale.z=a.distanceTo(b);rope.lookAt(b)}
+  const end=me.hook?me.hook.point:me.miss&&time<me.miss.until?me.miss.point:null;
+  rope.visible=!!end&&mode==='race';
+  if(rope.visible){const a=camera.position.clone();a.y-=.45;const b=end;rope.position.copy(a).add(b).multiplyScalar(.5);rope.scale.z=a.distanceTo(b);rope.lookAt(b)}
   const aim=mode==='race'&&held&&held!=='boost'?aimAt(held):null,el=$('lock');
   el.hidden=!aim;
   if(aim){const p=aim.point.clone().project(camera);el.style.transform=`translate(${(p.x*.5+.5)*innerWidth}px,${(.5-p.y*.5)*innerHeight}px)`;el.style.color=held==='missile'?'#ff573d':'#ffd166'}
@@ -937,12 +971,13 @@ function frame(now){
   moveRemotes(now,dt);
   for(let i=liveProjectiles.length-1;i>=0;i--){
     const p=liveProjectiles[i];p.life-=dt;
+    if(!p.victim&&online())for(const [id,q] of remotePlayers)if(q.group.visible&&p.group.position.distanceTo(q.group.position.clone().setY(q.group.position.y+1))<1.8)p.victim=id; // a straight shot can still hit
     const runner=remotePlayers.get(p.victim);
     if(runner&&runner.group.visible)p.target.copy(runner.group.position).setY(runner.group.position.y+1);
     const delta=p.target.clone().sub(p.group.position),dist=delta.length();
     if(dist>.01)p.group.position.add(delta.normalize().multiplyScalar(Math.min(dist,42*dt)));
     p.group.rotation.y+=dt*8;
-    if(p.life<=0||dist<1){if(dist<1&&online()&&p.round===round)sendHit(p.victim,'missile');scene.remove(p.group);liveProjectiles.splice(i,1)}
+    if(p.life<=0||dist<1){if(dist<1&&p.victim&&online()&&p.round===round)sendHit(p.victim,'missile');scene.remove(p.group);liveProjectiles.splice(i,1)}
   }
   for(const o of orbs){o.m.rotation.y+=dt*2.8;o.m.rotation.x+=dt*1.4;o.m.position.y=o.baseY+Math.sin(now*.003+o.m.position.z)*.18;}
   if(pulseTime>0){pulseTime-=dt;abilityPulse.position.set(me.x,me.y+.35,me.z);const k=1+(0.65-pulseTime)*5;abilityPulse.scale.setScalar(k);abilityPulse.material.opacity=Math.max(0,pulseTime/.65);if(pulseTime<=0)abilityPulse.visible=false;}
