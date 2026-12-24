@@ -40,7 +40,7 @@ background:repeating-conic-gradient(from 0deg,#fff0 0deg 5deg,#fff9 5.4deg,#fff0
 #hud span{background:#0b163099;border:1px solid #fff3;border-radius:999px;padding:5px 12px;font-variant-numeric:tabular-nums;font-size:14px;white-space:nowrap}
 #hud{align-items:flex-start}
 #ability{top:calc(52px + env(safe-area-inset-top,0px))}
-#menu{background:radial-gradient(circle at 50% 20%,#27407ae8,#0b1630f2 70%)}
+#menu{justify-content:safe center;background:radial-gradient(circle at 50% 20%,#27407ae8,#0b1630f2 70%)}
 h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
 #menu button{border:0;border-radius:12px;padding:12px 22px;font-weight:800;box-shadow:0 4px 0 #0006;transition:transform .08s,filter .15s}
 #menu button:hover:enabled{filter:brightness(1.1)}
@@ -113,13 +113,13 @@ function box(x,y,bz,w,ht,d,color,wall){
   x+=curveX(bz);
   const geo=new THREE.BoxGeometry(w,ht,d);
   tile(geo,w,ht,d);
-  const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color,map:wall?wallTex:panelTex,emissive:color,emissiveIntensity:wall?.18:.04}));
+  const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color,map:wall?wallTex:panelTex,emissive:color,emissiveIntensity:wall?.18:0}));
   m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:0x0b1630,transparent:true,opacity:.55})));
   m.position.set(x,y,bz);course.add(m);
   const b={x,y,z:bz,w,h:ht,d,wall,wallride:!!wall||ht<=1.5};boxes.push(b);return b;
 }
 // place things relative to the end of the course, without moving it
-const plat=(x,from,len,width=4,dy=0)=>box(x,h+dy-.5,z-from-len/2,width,1,len,0xdfe6f0);
+const plat=(x,from,len,width=4,dy=0)=>box(x,h+dy-.5,z-from-len/2,width,1,len,0xc3cee2);
 const wall=(x,from,len,dy=0)=>box(x,h+dy+2,z-from-len/2,.6,7,len,0xff8a1f,true);
 const beam=(x,from,width=4)=>box(x,h+2.3,z-from,width,2,1,0xff3d5a);
 function floor(len,width=8){plat(0,0,len,width);z-=len}
@@ -216,7 +216,7 @@ function pickups(){
 const SKIES=[[0x3f7fe0,0xbfe3ff,0xfff4c2],[0x5a3f9e,0xffb27a,0xffe08a],[0x070b24,0x3a3f86,0xe8eeff]]; // top, horizon, sun or moon
 const sky=new THREE.Group();scene.add(sky);
 function makeSky(n){
-  while(sky.children.length)sky.remove(sky.children[0]);
+  sky.clear();
   const [top,low,sunColor]=SKIES[n],geo=new THREE.SphereGeometry(700,24,16),pos=geo.attributes.position,colors=[],a=new THREE.Color(low),b=new THREE.Color(top),c=new THREE.Color();
   for(let i=0;i<pos.count;i++){c.copy(a).lerp(b,Math.pow(Math.max(0,pos.getY(i)/700),.6));colors.push(c.r,c.g,c.b)}
   geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
@@ -500,9 +500,9 @@ function update(dt){
 
   // quick strafing: drive sideways speed straight to target without costing forward speed
   if(Math.abs(s)>.1&&me.lock<=0){
-    const want=Math.max(-1,Math.min(1,s))*12, lat=me.vx*cos-me.vz*sin, dir=Math.sign(want);
+    const want=Math.max(-1,Math.min(1,s))*10, lat=me.vx*cos-me.vz*sin, dir=Math.sign(want);
     if(lat*dir<Math.abs(want)){
-      const step=(me.slide>0?25:me.ground?75:55)*dt, add=dir*Math.min(step,Math.abs(want-lat));
+      const step=(me.slide>0?18:me.ground?48:36)*dt, add=dir*Math.min(step,Math.abs(want-lat));
       me.vx+=add*cos;me.vz-=add*sin;
     }
   }
