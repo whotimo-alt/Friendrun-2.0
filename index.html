@@ -52,6 +52,8 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
 #menu>*{flex-shrink:0}#menu>:first-child{margin-top:auto}#menu>:last-child{margin-bottom:auto}
 #menu button,#menu input{touch-action:manipulation}
 @media(max-height:500px){#menu{gap:6px;padding:8px calc(12px + env(safe-area-inset-left,0px))}#menu h1{font-size:30px}#menu button{padding:8px 18px}#mobileTip,#roster{display:none}}
+#board{min-width:260px;font-weight:800}#board div{display:flex;justify-content:space-between;gap:24px;padding:4px 10px;border-bottom:1px solid #fff3}
+#nick{text-align:center;width:180px;padding:8px;border-radius:10px;border:0;font:inherit;user-select:text;-webkit-user-select:text}
 </style>
 </head>
 <body>
@@ -63,6 +65,8 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
   <h1>Freerun Race</h1>
   <p id="status">Race with up to three friends (4 players total), or practice alone.</p>
   <p id="roster">4 racers · 4 unique character designs · Host + 3 guests</p>
+  <input id="nick" maxlength="12" placeholder="Your name" aria-label="Your name">
+  <div id="board" hidden></div>
   <button id="host">Host a race</button>
   <div><input id="code" maxlength="5" placeholder="CODE" aria-label="Room code"> <button id="join">Join</button></div>
   <button id="start" disabled>Start race</button>
@@ -82,6 +86,7 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
     <tr><td>Jump pad</td><td colspan="2">Run onto a pink pad</td></tr>
     <tr><td>Restart (practice)</td><td>T</td><td>Restart</td></tr>
     <tr><td>Climb a ledge</td><td colspan="2">Hit its edge, then jump again</td></tr>
+    <tr><td>Rail, zip line</td><td colspan="2">Run onto a rail or jump into a zip line. Jump to get off</td></tr>
     <tr><td>Use ability</td><td>E or click</td><td>Ability icon</td></tr>
     <tr><td>Back to checkpoint</td><td>R</td><td>Fall off</td></tr>
   </table>
@@ -180,6 +185,23 @@ const cross=(m=1)=>{boost(-2,2);plat(0,0,8,8);plat(0,11,22,1.5);
   plat(-6*m,9,6,3);plat(-6*m,20,6,3);plat(-5*m,28,4,3);
   plat(5.5*m,0,6,4);jumpPad(5.5*m,3);plat(5.5*m,14,18,4,3);
   z-=36;pad()};
+// moving obstacles and rails
+let movers=[],rails=[];
+function mover(x,y,from,w,ht,d,color,amp,speed,phase,bump){
+  const b=box(x,y,z-from-d/2,w,ht,d,color),m={b,mesh:course.children[course.children.length-1],x0:b.x,amp,speed,phase,bump};
+  movers.push(m);if(bump)boxes.pop();
+}
+const sliders=()=>{plat(0,0,8,8);for(const [from,phase] of [[11,0],[21,2.1],[31,4.2]])mover(0,h-.5,from,4.5,1,6,0x4a90d9,4,1.5,phase);z-=40;pad()};
+const swingers=()=>{plat(0,0,36,8);for(const [from,phase] of [[9,0],[19,2.1],[29,4.2]])mover(0,h+1.1,from,2.6,2.2,1,0xb83b3b,3,2,phase,true);z-=36;pad()};
+function line(x1,y1,from,x2,y2,to,hang){
+  const a=new THREE.Vector3(x1+curveX(z-from),h+y1,z-from),b=new THREE.Vector3(x2+curveX(z-to),h+y2,z-to),d=b.clone().sub(a);
+  const m=new THREE.Mesh(new THREE.CylinderGeometry(hang?.07:.18,hang?.07:.18,d.length(),8),new THREE.MeshPhongMaterial({color:hang?0x222831:0xd9dde3,shininess:80}));
+  m.position.copy(a).addScaledVector(d,.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());course.add(m);
+  for(const end of [a,b]){const post=new THREE.Mesh(new THREE.CylinderGeometry(.12,.12,12,6),new THREE.MeshLambertMaterial({color:0x444b55}));post.position.set(end.x+(hang?.9:0),end.y+(hang?-5.5:-6),end.z);course.add(post)}
+  rails.push({a,b,hang});
+}
+// grind rail down the middle, zip line on the right (jump to grab it)
+const railway=()=>{plat(0,0,8,12);line(0,.3,7,0,.3,39,0);line(5,3.2,6,5,2.4,38,2);z-=40;pad()};
 // split A: safe stepping stones on one side, fast double wallrun on the other
 const forkRun=(m=1)=>{plat(-7*m,5,5);plat(-11*m,15,4);plat(-7*m,26,5);wall(4.5*m,-2,18);wall(-1.5*m,15,18);z-=35;pad()};
 // split B: long easy detour, or two tiny ledges with big leaps
@@ -193,9 +215,9 @@ const boost=(x,from)=>{const b=box(x,h+.04,z-from-2,3.6,.08,4,0xffc21a);b.boost=
 const gauntlet=(m=1)=>{for(const from of [4,14,24,34,44])plat(-9*m,from,11);
   plat(6*m,5,4.5,3.5);plat(8.5*m,13,4.5,3.5);plat(5.5*m,21,4.5,3.5);plat(7*m,28,29);boost(7*m,29);z-=60;pad()};
 const LEVELS=[
-  ['Rooftops',0x87b8ee,[cross,flowRun,gaps,triple,columns,leap,()=>forkRun(),()=>gauntlet(),climb,slide,roller,walls]],
-  ['Sunset works',0xffa978,[()=>cross(-1),slide,()=>forkLeap(),flowRun,()=>leap(-1),()=>columns(-1),()=>triple(-1),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag,roller]],
-  ['Night spire',0x273466,[cross,()=>forkHigh(-1),()=>forkRun(-1),flowRun,triple,climb,columns,()=>leap(-1),()=>gauntlet(),()=>forkLeap(-1),zigzag,roller,walls]]
+  ['Rooftops',0x87b8ee,[cross,flowRun,gaps,triple,columns,leap,()=>forkRun(),()=>gauntlet(),climb,slide,roller,walls,railway,sliders]],
+  ['Sunset works',0xffa978,[()=>cross(-1),slide,()=>forkLeap(),flowRun,()=>leap(-1),()=>columns(-1),()=>triple(-1),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag,roller,railway,swingers]],
+  ['Night spire',0x273466,[cross,()=>forkHigh(-1),()=>forkRun(-1),flowRun,triple,climb,columns,()=>leap(-1),()=>gauntlet(),()=>forkLeap(-1),zigzag,roller,walls,railway,sliders,swingers]]
 ];
 let orbs=[];
 const lam=c=>new THREE.MeshLambertMaterial({color:c});
@@ -255,7 +277,7 @@ function loadLevel(n){
   level=n;
   if(course)scene.remove(course);
   course=new THREE.Group();scene.add(course);
-  boxes=[];checks=[];z=0;h=0;orbs=[];
+  boxes=[];checks=[];movers=[];rails=[];z=0;h=0;orbs=[];
   makeSky(n);
   pad(12);
   for(const part of LEVELS[n][2])part();
@@ -284,7 +306,18 @@ const rival=new THREE.Group();rival.add(characters[1]);rival.visible=false;scene
 const rivalTo=new THREE.Vector3();
 const remotePlayers=new Map();
 function remoteFor(id,slot){if(remotePlayers.has(id))return remotePlayers.get(id);const g=new THREE.Group();g.add(characters[slot%4].clone(true));scene.add(g);const p={group:g,target:new THREE.Vector3(),slot};remotePlayers.set(id,p);return p;}
-function updateRemoteList(list){const seen=new Set();for(const p of list||[]){if(!p||p.id===playerId||![p.x,p.y,p.z,p.slot].every(Number.isFinite))continue;seen.add(p.id);const r=remoteFor(p.id,p.slot);r.target.set(p.x,p.y,p.z);r.group.visible=true;}for(const [id,r] of remotePlayers){if(!seen.has(id))r.group.visible=false;}}
+try{$('nick').value=localStorage.getItem('freerun-name')||''}catch(e){}
+$('nick').onchange=()=>{try{localStorage.setItem('freerun-name',$('nick').value)}catch(e){}};
+const myName=()=>$('nick').value.trim().slice(0,12)||'Player '+(playerSlot+1);
+function setLabel(rp,name){
+  if(rp.name===name)return;rp.name=name;
+  if(rp.label)rp.group.remove(rp.label);
+  const c=document.createElement('canvas');c.width=256;c.height=64;const g=c.getContext('2d');
+  g.font='800 34px system-ui';g.textAlign='center';g.textBaseline='middle';g.lineWidth=6;g.strokeStyle='#0b1630';g.strokeText(name,128,32);g.fillStyle='#fff';g.fillText(name,128,32);
+  rp.label=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false,transparent:true}));
+  rp.label.scale.set(3.2,.8,1);rp.label.position.y=2.6;rp.group.add(rp.label);
+}
+function updateRemoteList(list){const seen=new Set();for(const p of list||[]){if(!p||p.id===playerId||![p.x,p.y,p.z,p.slot].every(Number.isFinite))continue;seen.add(p.id);const r=remoteFor(p.id,p.slot);r.target.set(p.x,p.y,p.z);r.group.visible=true;setLabel(r,String(p.name||'Player '+(p.slot+1)).slice(0,12));}for(const [id,r] of remotePlayers){if(!seen.has(id))r.group.visible=false;}}
 let playerId='host',playerSlot=0;
 
 // ---------- Player ----------
@@ -327,7 +360,7 @@ function moveAxis(a,v,dt){
 }
 function respawn(){
   const c=checks[saved];
-  me.x=me.vx=me.vy=me.vz=0;me.y=c.y;me.z=c.z-3;me.yaw=0;me.slide=0;me.tall=1.7;me.wall=0;me.extra=me.grace=me.onWall=me.wallTime=me.lift=0;me.ledge=null;
+  me.x=me.vx=me.vy=me.vz=0;me.y=c.y;me.z=c.z-3;me.yaw=0;me.slide=0;me.tall=1.7;me.wall=0;me.extra=me.grace=me.onWall=me.wallTime=me.lift=0;me.ledge=me.rail=null;
 }
 
 // ---------- Input ----------
@@ -336,6 +369,7 @@ const crouching=()=>slideHeld||keys.ShiftLeft||keys.ShiftRight||keys.KeyC;
 addEventListener('keydown',e=>{
   if(e.target.id==='code')return;
   keys[e.code]=true;
+  if(e.target.id==='nick')return;
   if(e.code==='Space'){e.preventDefault();if(!e.repeat)jumpQueued=true}
   if((e.code.startsWith('Shift')||e.code==='KeyC')&&!e.repeat)slideQueued=true;
 });
@@ -406,7 +440,7 @@ function hit(kind){
   if(kind==='freeze'){slowed=1.8;me.vx*=.35;me.vz*=.35;me.vy=Math.min(me.vy,0);}
   note(kind);
 }
-addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&e.target.id!=='code')useItem()});
+addEventListener('keydown',e=>{if(e.target.id!=='nick'&&e.code==='KeyE'&&!e.repeat&&e.target.id!=='code')useItem()});
 $('ability').addEventListener('pointerdown',useItem);
 $('help').onclick=()=>$('keys').hidden=!$('keys').hidden;
 // iPhone Safari does not let web pages go fullscreen, so show the Home Screen steps instead
@@ -427,7 +461,7 @@ const wins={me:0,them:0};
 const say=t=>$('status').textContent=t;
 function allConnections(){return isHost?hostConnections:[conn].filter(c=>c&&c.open)}
 function send(m){if(isHost){for(const c of hostConnections)if(c.open)c.send(m)}else if(conn&&conn.open)conn.send(m)}
-function broadcastPlayers(){const players=[{id:'host',slot:0,x:me.x,y:me.y,z:me.z}];for(const [id,p] of playerStates)players.push(p);updateRemoteList(players);send({t:'players',players})}
+function broadcastPlayers(){const players=[{id:'host',slot:0,name:myName(),x:me.x,y:me.y,z:me.z}];for(const [id,p] of playerStates)players.push(p);updateRemoteList(players);send({t:'players',players})}
 function wire(c,slot){
   conn=c;
   c.on('open',()=>{if(isHost){c.playerId='guest'+slot;c.playerSlot=slot;hostConnections.push(c);c.send({t:'welcome',id:c.playerId,slot});$('start').disabled=false;say(`${hostConnections.length+1}/4 racers connected. Start when ready.`)}else say('Connected to host. Waiting for the race to start.');});
@@ -437,11 +471,13 @@ function wire(c,slot){
     if(m.t==='start'&&!isHost&&LEVELS[m.level]){round=m.round;loadLevel(m.level);begin()}
     if(m.t==='hit'&&m.round===round){hit(m.kind);if(isHost)for(const other of hostConnections)if(other!==c&&other.open)other.send(m)}
     if(m.t==='pos'){
-      if(isHost){playerStates.set(c.playerId,{id:c.playerId,slot:c.playerSlot,x:m.x,y:m.y,z:m.z});broadcastPlayers()}
+      if(isHost){playerStates.set(c.playerId,{id:c.playerId,slot:c.playerSlot,name:m.name,x:m.x,y:m.y,z:m.z});broadcastPlayers()}
       else { /* host relays all racer positions in a single packet */ }
     }
     if(m.t==='players'&&!isHost)updateRemoteList(m.players);
-    if(m.t==='finish'&&m.round===round){if(isHost){for(const other of hostConnections)if(other!==c&&other.open)other.send(m)};theirTime=m.time;result()}
+    if(m.t==='finish'&&m.round===round){
+      if(isHost){m.id=c.playerId;for(const other of hostConnections)if(other!==c&&other.open)other.send(m)}
+      finishers.set(m.id,{name:String(m.name||'Player').slice(0,12),time:Number(m.time)});result()}
   });
   c.on('close',()=>{if(isHost){const i=hostConnections.indexOf(c);if(i>=0)hostConnections.splice(i,1);playerStates.delete(c.playerId);broadcastPlayers();$('start').disabled=hostConnections.length===0;say(`${hostConnections.length+1}/4 racers connected.`)}else{conn=null;remotePlayers.forEach(p=>p.group.visible=false);say('Disconnected from the host.');openMenu()}});
 }
@@ -459,8 +495,20 @@ $('join').onclick=()=>{initAudio();const code=$('code').value.trim().toUpperCase
 $('start').onclick=()=>{if(round)level=(level+1)%LEVELS.length;round++;loadLevel(level);send({t:'start',level,round});begin()};
 $('solo').onclick=()=>{initAudio();isHost=false;if(myTime!==null)loadLevel((level+1)%LEVELS.length);begin()};
 function openMenu(){mode='menu';$('menu').hidden=false;$('big').textContent='';if(document.exitPointerLock)document.exitPointerLock()}
-function begin(){initAudio();reset();myTime=theirTime=null;scored=false;countdown=3;mode='count';rivalTo.set(1.5,0,-3);rival.position.copy(rivalTo);$('menu').hidden=true;document.activeElement.blur();lock()}
-function result(){if(myTime===null){$('big').textContent='Friend finished!';time>1&&setTimeout(()=>{if(mode==='race')$('big').textContent=''},1500);return}let text=`${LEVELS[level][0]} finished in ${myTime.toFixed(2)}s.`;const record=bestTime(myTime);text+=record;if(conn&&theirTime===null)text+=' Waiting for your friend.';else if(conn){if(!scored){scored=true;if(myTime<theirTime)wins.me++;else if(theirTime<myTime)wins.them++}text=`${myTime<theirTime?'You win!':'Race finished.'} Your time ${myTime.toFixed(2)}s. Score ${wins.me} to ${wins.them}.`+record;if(isHost)$('start').textContent='Next level'}else $('solo').textContent='Practice next level';openMenu();say(text)}
+function begin(){initAudio();reset();myTime=theirTime=null;scored=false;finishers.clear();$('board').hidden=true;trail=[];ghostData=loadGhost();countdown=3;mode='count';rivalTo.set(1.5,0,-3);rival.position.copy(rivalTo);$('menu').hidden=true;document.activeElement.blur();lock()}
+const finishers=new Map();let record='';
+function renderBoard(){
+  const el=$('board');el.textContent='';el.hidden=!allConnections().length||!finishers.size;
+  const row=(left,right)=>{const d=document.createElement('div'),a=document.createElement('span'),b=document.createElement('span');a.textContent=left;b.textContent=right;d.append(a,b);el.append(d)};
+  [...finishers.values()].sort((a,b)=>a.time-b.time).forEach((f,i)=>row(`${i+1}. ${f.name}`,`${f.time.toFixed(2)}s`));
+  for(const [id,p] of remotePlayers)if(p.group.visible&&!finishers.has(id))row(p.name,'racing…');
+}
+function result(){
+  renderBoard();
+  if(myTime===null){$('big').textContent='A racer finished!';setTimeout(()=>{if(mode==='race')$('big').textContent=''},1500);return}
+  openMenu();say(`${LEVELS[level][0]} finished in ${myTime.toFixed(2)}s.`+record);
+  if(!allConnections().length)$('solo').textContent='Practice next level';else if(isHost)$('start').textContent='Next level';
+}
 
 // ---------- Speed effect ----------
 let rush=0;
@@ -516,12 +564,52 @@ function bestTime(t){
     return ` Best: ${old.toFixed(2)}s.`}catch(e){return ''}
 }
 
+// ---------- Ghost of your best practice run ----------
+let trail=[],ghostData=null;
+const ghost=characters[3].clone(true);ghost.traverse(o=>{if(o.material){o.material=o.material.clone();o.material.transparent=true;o.material.opacity=.35;o.material.depthWrite=false}});
+ghost.visible=false;scene.add(ghost);
+function loadGhost(){try{return JSON.parse(localStorage.getItem('freerun-ghost-'+level))}catch(e){return null}}
+function saveGhost(t){try{const best=Number(localStorage.getItem('freerun-best-'+level))||Infinity;
+  if(t<best||!localStorage.getItem('freerun-ghost-'+level))localStorage.setItem('freerun-ghost-'+level,JSON.stringify(trail))}catch(e){}}
+function recordAndShowGhost(){
+  while(trail.length/3<=time*20)trail.push(+me.x.toFixed(2),+me.y.toFixed(2),+me.z.toFixed(2));
+  const i=Math.floor(time*20)*3,d=ghostData;
+  ghost.visible=!!d&&i+2<d.length&&!allConnections().length;
+  if(ghost.visible){const k=time*20%1,j=Math.min(i+3,d.length-3);ghost.position.set(d[i]+(d[j]-d[i])*k,d[i+1]+(d[j+1]-d[i+1])*k,d[i+2]+(d[j+2]-d[i+2])*k)}
+}
+
 // ---------- Simulation ----------
+function moveStuff(){
+  for(const m of movers){
+    const x=m.x0+Math.sin(time*m.speed+m.phase)*m.amp,dx=x-m.b.x;
+    if(!m.bump&&me.ground&&me.on===m.b)me.x+=dx;
+    m.b.x=m.mesh.position.x=x;
+    if(m.bump&&immune<=0&&overlap(m.b)){me.vx=Math.sign(dx||1)*9;me.vz=6;me.vy=5;me.ground=false;immune=1;sfx.pad()}
+  }
+}
+// returns true while you are on a rail or zip line
+function ride(dt){
+  me.railLock=(me.railLock||0)-dt;
+  const at=L=>{const k=(L.a.z-me.z)/(L.a.z-L.b.z);return {k,x:L.a.x+(L.b.x-L.a.x)*k,y:L.a.y+(L.b.y-L.a.y)*k-L.hang}};
+  if(!me.rail){
+    if(me.railLock>0||me.vy>4)return false;
+    for(const L of rails){const q=at(L);
+      if(q.k>=0&&q.k<.9&&Math.abs(me.x-q.x)<1.2&&Math.abs(me.y-q.y)<.9){me.rail=L;me.railSpeed=Math.max(16,Math.hypot(me.vx,me.vz));sfx.wall();break}}
+    if(!me.rail)return false;
+  }
+  const L=me.rail;me.z-=me.railSpeed*dt;const q=at(L);
+  me.x=q.x;me.y=q.y;me.vx=(L.b.x-L.a.x)/(L.a.z-L.b.z)*me.railSpeed;me.vz=-me.railSpeed;me.vy=0;me.ground=false;me.tall=1.7;me.wall=0;me.onWall=0;
+  if(jumpQueued||q.k>=1){me.vy=jumpQueued?8.5:5;if(jumpQueued)sfx.jump();jumpQueued=false;me.rail=null;me.railLock=.4;me.air=1;me.extra=3}
+  slideQueued=false;
+  return true;
+}
 function update(dt){
   if(mode==='count'){countdown-=dt;jumpQueued=slideQueued=false;$('big').textContent=Math.ceil(countdown);if(countdown<=0){mode='race';$('big').textContent='GO!'}return}
   if(mode!=='race')return;
   time+=dt;if(time>.8&&$('big').textContent==='GO!')$('big').textContent='';
   const f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-stickMove.y, s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+stickMove.x;
+  moveStuff();recordAndShowGhost();
+  if(ride(dt))return;
   const sin=Math.sin(me.yaw),cos=Math.cos(me.yaw),len=Math.max(1,Math.hypot(f,s));
   const wx=(s*cos-f*sin)/len, wz=(-s*sin-f*cos)/len;
   const speed=Math.hypot(me.vx,me.vz);
@@ -622,19 +710,19 @@ function update(dt){
 
   checks.forEach((c,i)=>{if(i>saved&&me.ground&&me.z<c.z&&Math.abs(me.y-c.y)<.1)saved=i});
   if(me.y<checks[saved].y-9||keys.KeyR)respawn();
-  if(me.z<FINISH&&me.y>h-1){myTime=time;mode='done';send({t:'finish',time});result()}
+  if(me.z<FINISH&&me.y>h-1){myTime=time;mode='done';finishers.set(playerId,{name:myName(),time});if(!allConnections().length)saveGhost(time);record=bestTime(time);send({t:'finish',time,round,id:playerId,name:myName()});result()}
 }
 
 const canRestart=()=>(mode==='race'||mode==='count')&&!allConnections().length;
 $('restart').onclick=()=>{if(canRestart())begin()};
-addEventListener('keydown',e=>{if(e.code==='KeyT'&&!e.repeat&&canRestart())begin()});
+addEventListener('keydown',e=>{if(e.target.id!=='nick'&&e.code==='KeyT'&&!e.repeat&&canRestart())begin()});
 
 // ---------- Loop ----------
 let prev=0,acc=0,sent=0;
 function frame(now){
   const dt=Math.min((now-prev)/1000,.1);prev=now;acc+=dt;
   while(acc>=1/120){update(1/120);acc-=1/120}
-  if(now-sent>50){sent=now;if(isHost)broadcastPlayers();else send({t:'pos',x:me.x,y:me.y,z:me.z})}
+  if(now-sent>50){sent=now;if(isHost)broadcastPlayers();else send({t:'pos',name:myName(),x:me.x,y:me.y,z:me.z})}
   rival.position.lerp(rivalTo,.3);for(const r of remotePlayers.values())r.group.position.lerp(r.target,.3);
   for(let i=liveProjectiles.length-1;i>=0;i--){
     const p=liveProjectiles[i];p.life-=dt;
@@ -659,7 +747,7 @@ function frame(now){
   $('clock').textContent=`${time.toFixed(1)}s`;
   const others=[...remotePlayers.values()].filter(p=>p.group.visible), ahead=others.length?me.z-Math.min(...others.map(p=>p.target.z)):0;
   $('gap').textContent=others.length&&mode==='race'?`Friend ${Math.abs(ahead).toFixed(0)}m ${ahead>0?'ahead':'behind'}`:`${Math.max(0,me.z-FINISH).toFixed(0)}m to go`;
-  $('speed').textContent=`${Math.hypot(me.vx,me.vz).toFixed(0)} m/s  Wins ${wins.me}-${wins.them}`;
+  $('speed').textContent=`${Math.hypot(me.vx,me.vz).toFixed(0)} m/s`;
   renderer.render(scene,camera);
   requestAnimationFrame(frame);
 }
