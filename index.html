@@ -48,6 +48,10 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
 .touch button,#knob{border:2px solid #fff9;font-weight:800;text-shadow:0 1px 3px #000}
 #restart{position:fixed;left:14px;top:calc(52px + env(safe-area-inset-top,0px));z-index:2;padding:8px 14px;border-radius:999px;border:1px solid #fff5;background:#0b1630aa;color:#fff;font-weight:800}
 @media(pointer:coarse){#ability{top:auto;right:34px;bottom:calc(132px + env(safe-area-inset-bottom,0px))}}
+#menu{justify-content:flex-start;touch-action:pan-y;-webkit-overflow-scrolling:touch}
+#menu>*{flex-shrink:0}#menu>:first-child{margin-top:auto}#menu>:last-child{margin-bottom:auto}
+#menu button,#menu input{touch-action:manipulation}
+@media(max-height:500px){#menu{gap:6px;padding:8px calc(12px + env(safe-area-inset-left,0px))}#menu h1{font-size:30px}#menu button{padding:8px 18px}#mobileTip,#roster{display:none}}
 </style>
 </head>
 <body>
@@ -81,6 +85,7 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
     <tr><td>Back to checkpoint</td><td>R</td><td>Fall off</td></tr>
   </table>
 </div>
+<script>addEventListener('error',e=>{const s=document.getElementById('status');if(s)s.textContent='Game error: '+(e.message||'could not load '+((e.target&&e.target.src)||'a file'))},true)</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
@@ -399,18 +404,16 @@ function hit(kind){
 addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&e.target.id!=='code')useItem()});
 $('ability').addEventListener('pointerdown',useItem);
 $('help').onclick=()=>$('keys').hidden=!$('keys').hidden;
-$('fullscreen').onclick=async()=>{
-  try{
-    if(!document.fullscreenElement){
-      const target=document.documentElement;
-      if(target.requestFullscreen)await target.requestFullscreen({navigationUI:'hide'});
-      else say('For full-screen on iPhone/iPad, use Share → Add to Home Screen and open the saved app.');
-    }else if(document.exitFullscreen)await document.exitFullscreen();
-  }catch(e){say('If fullscreen is blocked, use your browser menu or install the game to your home screen.')}
+// iPhone Safari does not let web pages go fullscreen, so show the Home Screen steps instead
+const standalone=navigator.standalone===true||matchMedia('(display-mode: standalone),(display-mode: fullscreen)').matches;
+const root=document.documentElement, goFull=root.requestFullscreen||root.webkitRequestFullscreen;
+$('fullscreen').textContent=goFull?'Enter fullscreen':'How to play fullscreen';
+$('fullscreen').hidden=$('mobileTip').hidden=standalone;
+$('fullscreen').onclick=()=>{
+  if(!goFull)return alert('iPhone does not allow a fullscreen button.\n\n1. Open this game\'s web link in Safari.\n2. Tap Share.\n3. Tap "Add to Home Screen".\n4. Start the game from the new icon.');
+  if(document.fullscreenElement||document.webkitFullscreenElement)(document.exitFullscreen||document.webkitExitFullscreen).call(document);
+  else goFull.call(root);
 };
-const isAppleMobile=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-if(isAppleMobile)$('fullscreen').textContent='iPhone/iPad full-screen instructions';
-else $('fullscreen').textContent='Enter fullscreen';
 
 // ---------- Online: host plus up to three guests ----------
 let peer=null,conn=null,isHost=false,round=0,scored=false;
@@ -419,7 +422,7 @@ const wins={me:0,them:0};
 const say=t=>$('status').textContent=t;
 function allConnections(){return isHost?hostConnections:[conn].filter(c=>c&&c.open)}
 function send(m){if(isHost){for(const c of hostConnections)if(c.open)c.send(m)}else if(conn&&conn.open)conn.send(m)}
-function broadcastPlayers(){const players=[{id:'host',slot:0,x:me.x,y:me.y,z:me.z}];for(const [id,p] of playerStates)players.push(p);send({t:'players',players})}
+function broadcastPlayers(){const players=[{id:'host',slot:0,x:me.x,y:me.y,z:me.z}];for(const [id,p] of playerStates)players.push(p);updateRemoteList(players);send({t:'players',players})}
 function wire(c,slot){
   conn=c;
   c.on('open',()=>{if(isHost){c.playerId='guest'+slot;c.playerSlot=slot;hostConnections.push(c);c.send({t:'welcome',id:c.playerId,slot});$('start').disabled=false;say(`${hostConnections.length+1}/4 racers connected. Start when ready.`)}else say('Connected to host. Waiting for the race to start.');});
@@ -640,8 +643,8 @@ function frame(now){
   sun.position.set(me.x+14,me.y+26,me.z+10);sun.target.position.set(me.x,me.y,me.z-12);
   effects(Math.max(0,dt));dropShadow();sky.position.copy(camera.position);
   $('clock').textContent=`${time.toFixed(1)}s`;
-  const ahead=me.z-rivalTo.z;
-  $('gap').textContent=conn&&mode==='race'?`Friend ${Math.abs(ahead).toFixed(0)}m ${ahead>0?'ahead':'behind'}`:`${Math.max(0,me.z-FINISH).toFixed(0)}m to go`;
+  const others=[...remotePlayers.values()].filter(p=>p.group.visible), ahead=others.length?me.z-Math.min(...others.map(p=>p.target.z)):0;
+  $('gap').textContent=others.length&&mode==='race'?`Friend ${Math.abs(ahead).toFixed(0)}m ${ahead>0?'ahead':'behind'}`:`${Math.max(0,me.z-FINISH).toFixed(0)}m to go`;
   $('speed').textContent=`${Math.hypot(me.vx,me.vz).toFixed(0)} m/s  Wins ${wins.me}-${wins.them}`;
   renderer.render(scene,camera);
   requestAnimationFrame(frame);
