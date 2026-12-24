@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Freerun Race</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#0b1630;color:#fff;font:16px system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0}
+#hud{position:fixed;left:14px;right:14px;top:calc(10px + env(safe-area-inset-top,0px));display:flex;justify-content:space-between;gap:10px;font-weight:800;text-shadow:0 2px 3px #000;pointer-events:none}
+#effects{position:fixed;left:14px;top:calc(42px + env(safe-area-inset-top,0px));display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+.pill{font-size:12px;font-weight:900;letter-spacing:.04em;padding:4px 8px;border-radius:999px;background:#0b1630cc;border:1px solid #fff3}
+#big{position:fixed;left:0;right:0;top:28%;text-align:center;font:900 clamp(36px,10vw,80px) system-ui;text-shadow:0 4px 8px #000;pointer-events:none}
+#menu{position:fixed;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center;background:#0b1630dd;overflow:auto}
+#menu[hidden]{display:none}
+h1{font-size:clamp(36px,10vw,68px);font-style:italic;color:#ff8a1f}
+button,input{font:800 17px system-ui,sans-serif;border:0;border-radius:8px;padding:12px 18px}
+button{background:#ff8a1f;color:#111;cursor:pointer}button:disabled{opacity:.4;cursor:default}
+input{width:130px;text-align:center;text-transform:uppercase}
+.touch{display:none}
+@media(pointer:coarse){.touch{display:block}}
+#stick,#jump,#slide{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));border-radius:50%;touch-action:none;background:#fff4;color:#fff;z-index:2}
+#stick{left:20px;width:120px;height:120px}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#fff;pointer-events:none}
+#jump{right:20px;width:96px;height:96px}
+#slide{right:128px;width:70px;height:70px;padding:0}
+#keys{border-collapse:collapse;font-size:14px}#keys td,#keys th{border-bottom:1px solid #fff4;padding:5px 9px;text-align:left}
+#item{position:fixed;left:0;right:0;bottom:calc(150px + env(safe-area-inset-bottom,0px));text-align:center;font-weight:900;color:#ffd166;text-shadow:0 2px 4px #000;pointer-events:none}
+#use{position:fixed;right:20px;bottom:calc(130px + env(safe-area-inset-bottom,0px));width:70px;height:70px;border-radius:50%;padding:0;z-index:2}
+</style>
+</head>
+<body>
+<div id="hud"><span id="clock"></span><span id="gap"></span><span id="speed"></span></div>
+<div id="effects"></div>
+<div id="big"></div>
+<div id="item"></div>
+<div class="touch"><div id="stick"><div id="knob"></div></div><button id="slide">Slide</button><button id="jump">Jump</button><button id="use">Use</button></div>
+<div id="menu">
+  <h1>Freerun Race</h1>
+  <p id="status">Host a race and send your friend the code, or type theirs to join.</p>
+  <button id="host">Host a race</button>
+  <div><input id="code" maxlength="5" placeholder="CODE" aria-label="Room code"> <button id="join">Join</button></div>
+  <button id="start" disabled>Start race</button>
+  <button id="solo">Practice alone</button>
+  <button id="help">Controls</button>
+  <table id="keys" hidden>
+    <tr><th>Action</th><th>PC</th><th>Phone</th></tr>
+    <tr><td>Move</td><td>WASD</td><td>Stick</td></tr>
+    <tr><td>Look</td><td>Mouse</td><td>Drag</td></tr>
+    <tr><td>Jump, double jump</td><td>Space</td><td>Jump</td></tr>
+    <tr><td>Crouch, slide</td><td>Shift or C</td><td>Slide</td></tr>
+    <tr><td>Wallrun</td><td colspan="2">Jump at an orange wall, hold forward</td></tr>
+    <tr><td>Use pickup</td><td>E or click</td><td>Use</td></tr>
+    <tr><td>Back to checkpoint</td><td>R</td><td>Fall off</td></tr>
+  </table>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87b8ee);
+scene.fog=new THREE.Fog(0x87b8ee,50,190);
+const camera=new THREE.PerspectiveCamera(90,1,.1,900);
+camera.rotation.order='YXZ';
+scene.add(new THREE.HemisphereLight(0xffffff,0x334466,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(4,9,5);scene.add(sun);
+function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+// ---------- Audio (Web Audio) ----------
+let audioCtx=null;
+function sfx(freq,dur=.09,type='triangle',vol=.06){
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return;
+  try{
+    audioCtx=audioCtx||new AC();
+    if(audioCtx.state==='suspended')audioCtx.resume();
+    const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+    o.type=type;o.frequency.value=freq;
+    g.gain.setValueAtTime(vol,audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.0008,audioCtx.currentTime+dur);
+    o.connect(g);g.connect(audioCtx.destination);
+    o.start();o.stop(audioCtx.currentTime+dur);
+  }catch{}
+}
+
+// ---------- Courses (identical for both players) ----------
+let boxes=[],checks=[],course=null,FINISH=0,z=0,h=0,level=0;
+function box(x,y,bz,w,ht,d,color,wall){
+  const geo=new THREE.BoxGeometry(w,ht,d);
+  const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color}));
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:0x0b1630})));
+  m.position.set(x,y,bz);course.add(m);
+  const b={x,y,z:bz,w,h:ht,d,wall};boxes.push(b);return b;
+}
+const plat=(x,from,len,width=4,dy=0)=>box(x,h+dy-.5,z-from-len/2,width,1,len,0xdfe6f0);
+const wall=(x,from,len,dy=0)=>box(x,h+dy+2,z-from-len/2,.6,7,len,0xff8a1f,true);
+const beam=(x,from,width=4)=>box(x,h+2.3,z-from,width,2,1,0xff3d5a);
+function floor(len,width=8){plat(0,0,len,width);z-=len}
+function pad(len=10){checks.push({z,y:h});box(0,h-.5,z-len/2,12,1,len,0x4fd1a5);z-=len}
+const gaps=()=>{for(const [g,x] of [[4,1],[5,-2],[6,1.5]]){z-=g;plat(x,0,7,6);z-=7}z-=3;pad()};
+const climb=()=>{for(const x of [2,-1,1]){z-=5;h+=2.4;plat(x,0,6,6);z-=6}pad()};
+const slide=()=>{plat(0,0,30,7);beam(0,9,7);beam(0,21,7);z-=30;pad()};
+const zigzag=()=>{for(const x of [-3,4,-1,5,0]){z-=5;plat(x,0,4,3.5);z-=4}z-=5;pad()};
+const walls=()=>{wall(3.5,-2,19);wall(-4,13,22);z-=36;pad()};
+const forkRun=(m=1)=>{plat(-7*m,5,5);plat(-11*m,15,4);plat(-7*m,26,5);wall(4.5*m,-2,18);wall(-1.5*m,15,18);z-=35;pad()};
+const forkLeap=(m=1)=>{plat(-9*m,3,9);plat(-14*m,16,9);plat(-9*m,29,8);plat(4*m,11,2.5,2.5,1);plat(3*m,26,2.5,2.5,1);z-=40;pad()};
+const forkHigh=(m=1)=>{plat(4*m,4,4,3,2.2);plat(5*m,12,25,1.2,4);plat(-5*m,4,13,5);plat(-5*m,22,13,5);beam(-5*m,11,5);beam(-5*m,29,5);z-=40;pad()};
+const boost=(x,from,len)=>{box(x,h-.5,z-from-len/2,4,1,len,0xffe14d).boost=true;
+  for(let k=3;k<len;k+=5){const a=new THREE.Mesh(new THREE.ConeGeometry(.8,1.6,3),new THREE.MeshBasicMaterial({color:0xff8a1f}));a.rotation.x=-Math.PI/2;a.scale.z=.05;a.position.set(x,h+.05,z-from-k);course.add(a)}};
+const gauntlet=(m=1)=>{for(const from of [4,18,32,46])plat(-9*m,from,10);
+  plat(6*m,5,1.8,1.8);plat(8.5*m,13,1.8,1.8);plat(5.5*m,21,1.8,1.8);boost(7*m,28,29);z-=60;pad()};
+const LEVELS=[
+  ['Rooftops',0x87b8ee,[gaps,()=>forkRun(),()=>gauntlet(),climb,slide,walls]],
+  ['Sunset works',0xffa978,[slide,()=>forkLeap(),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag]],
+  ['Night spire',0x273466,[()=>forkHigh(-1),()=>forkRun(-1),climb,()=>gauntlet(),()=>forkLeap(-1),zigzag,walls]]
+];
+let orbs=[];
+const lam=c=>new THREE.MeshLambertMaterial({color:c});
+function shape(geo,color,x,y,sz,parent=course){const m=new THREE.Mesh(geo,lam(color));m.position.set(x,y,sz);parent.add(m);return m}
+const cone=(r,ht,c,x,y,sz,sides=7)=>shape(new THREE.ConeGeometry(r,ht,sides),c,x,y+ht/2,sz);
+function scenery(n,end){
+  let seed=n*97+5;const rand=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const G=-35, ground=shape(new THREE.PlaneGeometry(1400,1400),[0x4f9d55,0xe3b866,0xdfe9f5][n],0,G,end/2);
+  ground.rotation.x=-Math.PI/2;
+  for(let k=0;k<26;k++){
+    const side=k%2?1:-1,x=side*(75+rand()*90),sz=60-(k/26)*(120-end),r=25+rand()*30,ht=30+rand()*55;
+    if(n===1){const d=shape(new THREE.SphereGeometry(r,10,6),0xd9a050,x,G,sz);d.scale.y=.35;if(k%7===0)cone(22,34,0xc98d3c,x*.8,G,sz-20,4)}
+    else{cone(r,ht,n?0x3b4a78:0x60708c,x,G,sz);cone(r*.35,ht*.35,0xffffff,x,G+ht*.66,sz)}
+  }
+  for(let k=0;k<110;k++){
+    const x=(rand()<.5?-1:1)*(16+rand()*50),sz=20-rand()*(40-end),s=.7+rand();
+    if(n===1){shape(new THREE.CylinderGeometry(s,s,14*s,6),0x3f7d3a,x,G+7*s,sz);shape(new THREE.BoxGeometry(5*s,1.2*s,1.2*s),0x3f7d3a,x,G+9*s,sz)}
+    else{shape(new THREE.CylinderGeometry(s,s,6,5),0x6b4a2f,x,G+3,sz);cone(5*s,16*s,n?0x2c5a58:0x2f7d43,x,G+5,sz)}
+  }
+}
+function trophy(y,sz){
+  const gold=0xffc400,add=(geo,c,dy)=>shape(geo,c,0,y+dy,sz);
+  add(new THREE.BoxGeometry(10,3,10),0x2b2b3a,1.5);
+  add(new THREE.CylinderGeometry(2,3.5,2,20),gold,4);
+  add(new THREE.CylinderGeometry(1,1,5,16),gold,7.5);
+  add(new THREE.CylinderGeometry(6,2,8,24),gold,14);
+  add(new THREE.TorusGeometry(6,.5,8,32),gold,18).rotation.x=Math.PI/2;
+  for(const side of [-1,1])shape(new THREE.TorusGeometry(3,.6,8,24),gold,side*6,y+14.5,sz);
+}
+const ITEMS={shove:'Shove',slow:'Slow',fog:'Fog',shield:'Shield'};
+const COLORS={shove:0xff2e63,slow:0x4aa8ff,fog:0xb06cff,shield:0x4fd1a5};
+function pickups(){
+  const kinds=Object.keys(ITEMS);
+  orbs=checks.slice(1).map((c,i)=>{
+    const kind=kinds[i%kinds.length];
+    const m=shape(new THREE.OctahedronGeometry(.65),COLORS[kind],i%2?3:-3,c.y+1.2,c.z-6);
+    return {m,kind,respawn:0};
+  });
+}
+
+function loadLevel(n){
+  level=n;
+  if(course)scene.remove(course);
+  course=new THREE.Group();scene.add(course);
+  boxes=[];checks=[];z=0;h=0;orbs=[];
+  scene.background=new THREE.Color(LEVELS[n][1]);scene.fog.color.set(LEVELS[n][1]);
+  pad(12);
+  for(const part of LEVELS[n][2])part();
+  FINISH=z+4;
+  for(const x of [-6,6])box(x,h+3,FINISH,.5,6,.5,0xffd166);
+  box(0,h+6,FINISH,12.5,1,.3,0xffd166);
+  box(0,h-.5,FINISH-16,14,1,30,0x4fd1a5);
+  trophy(h,FINISH-22);scenery(n,FINISH);pickups();
+}
+loadLevel(0);
+
+const rival=new THREE.Group();
+const red=new THREE.MeshLambertMaterial({color:0xff2e63});
+const body=new THREE.Mesh(new THREE.CylinderGeometry(.35,.35,1.2,12),red);body.position.y=.6;
+const head=new THREE.Mesh(new THREE.SphereGeometry(.3,12,10),red);head.position.y=1.5;
+rival.add(body,head);rival.visible=false;scene.add(rival);
+const rivalTo=new THREE.Vector3();
+
+// ---------- Player ----------
+const R=.4;
+let held=null,shielded=false,slowed=0,fogged=0,immune=0,coyote=0,jumpBuf=0,landThump=0,fovCur=90,boostSfx=0;
+let me,mode='menu',time=0,countdown=0,myTime=null,theirTime=null,saved=0;
+function reset(){
+  me={x:0,y:0,z:-3,vx:0,vy:0,vz:0,yaw:0,pitch:0,tall:1.7,air:1,ground:false,on:null,wall:0,wallTime:0,lock:0,lockSide:0,slide:0,cool:0,buffer:0,tilt:0};
+  saved=0;time=0;held=null;shielded=false;slowed=fogged=immune=coyote=jumpBuf=landThump=0;fovCur=90;
+  for(const o of orbs){o.m.visible=true;o.respawn=0}
+  showItem();
+}
+reset();
+const overlap=(b,tall=me.tall,x=me.x)=>x+R>b.x-b.w/2&&x-R<b.x+b.w/2&&me.z+R>b.z-b.d/2&&me.z-R<b.z+b.d/2&&me.y+tall>b.y-b.h/2&&me.y<b.y+b.h/2;
+function moveAxis(a,v,dt){
+  me[a]+=v*dt;
+  for(const b of boxes)if(overlap(b)){
+    const top=b.y+b.h/2;
+    if(a!=='y'&&top-me.y<.4){me.y=top;continue}
+    const size=a==='x'?b.w:a==='z'?b.d:b.h;
+    const low=a==='y'?me.tall:R, high=a==='y'?0:R;
+    me[a]=v>0?b[a]-size/2-low-.001:b[a]+size/2+high+.001;
+    if(a==='y'){
+      if(v<0){
+        if(!me.ground&&me.vy<-10)landThump=Math.min(.22,Math.abs(me.vy)*.008);
+        me.ground=true;me.on=b;
+      }
+      me.vy=0;
+    }else me['v'+a]=0;
+  }
+}
+function respawn(){
+  const c=checks[saved];
+  me.x=me.vx=me.vy=me.vz=0;me.y=c.y;me.z=c.z-3;me.yaw=0;me.slide=0;me.tall=1.7;me.wall=0;me.on=null;
+  sfx(190,.16,'sawtooth',.05);
+}
+
+// ---------- Input ----------
+const keys={},stickMove={x:0,y:0};let slideQueued=false,slideHeld=false;
+const crouching=()=>slideHeld||keys.ShiftLeft||keys.ShiftRight||keys.KeyC;
+addEventListener('keydown',e=>{
+  if(e.target.id==='code')return;
+  keys[e.code]=true;
+  if(e.code==='Space'){e.preventDefault();if(!e.repeat)jumpBuf=.14}
+  if((e.code.startsWith('Shift')||e.code==='KeyC')&&!e.repeat)slideQueued=true;
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+function look(dx,dy,s){me.yaw-=dx*s;me.pitch=Math.max(-1.4,Math.min(1.4,me.pitch-dy*s))}
+const cv=renderer.domElement;let drag=null;
+function lock(){if(matchMedia('(pointer:fine)').matches&&cv.requestPointerLock){try{const r=cv.requestPointerLock();if(r)r.catch(()=>{})}catch{}}}
+cv.addEventListener('pointerdown',e=>{if(document.pointerLockElement===cv)useItem();lock();drag={id:e.pointerId,x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{
+  if(document.pointerLockElement===cv||!drag||e.pointerId!==drag.id)return;
+  look(e.clientX-drag.x,e.clientY-drag.y,.006);drag.x=e.clientX;drag.y=e.clientY;
+});
+cv.addEventListener('pointerup',()=>drag=null);cv.addEventListener('pointercancel',()=>drag=null);
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===cv)look(e.movementX,e.movementY,.0022)});
+const stick=$('stick');let stickId=null;
+function steer(e){
+  const r=stick.getBoundingClientRect();
+  const x=(e.clientX-r.left-60)/40,y=(e.clientY-r.top-60)/40,l=Math.max(1,Math.hypot(x,y));
+  stickMove.x=x/l;stickMove.y=y/l;$('knob').style.transform=`translate(${x/l*35}px,${y/l*35}px)`;
+}
+function letGo(){stickId=null;stickMove.x=stickMove.y=0;$('knob').style.transform=''}
+stick.addEventListener('pointerdown',e=>{stickId=e.pointerId;stick.setPointerCapture(stickId);steer(e)});
+stick.addEventListener('pointermove',e=>{if(e.pointerId===stickId)steer(e)});
+stick.addEventListener('pointerup',letGo);stick.addEventListener('pointercancel',letGo);
+$('jump').addEventListener('pointerdown',()=>jumpBuf=.14);
+$('slide').addEventListener('pointerdown',()=>{slideQueued=slideHeld=true});
+for(const t of ['pointerup','pointercancel','pointerleave'])$('slide').addEventListener(t,()=>slideHeld=false);
+
+// ---------- Pickups ----------
+function note(t){$('item').textContent=t;clearTimeout(note.t);note.t=setTimeout(()=>showItem(),1800)}
+const showItem=()=>{$('item').textContent=held?`${ITEMS[held]} ready: press E`:(shielded?'Shield active':'')};
+function useItem(){
+  if(!held)return;
+  const kind=held;held=null;
+  if(kind==='shield'){shielded=true;sfx(680,.16,'sine',.07);note('Shield armed!');return}
+  if(mode!=='race'){note('Saved for race mode');return}
+  if(conn&&conn.open){send({t:'hit',kind,round});sfx(540,.12,'triangle',.06);note(`${ITEMS[kind]} sent!`)}
+  else note('No rival to hit in practice');
+}
+function hit(kind){
+  if(mode!=='race'||immune>0||!ITEMS[kind]||kind==='shield')return;
+  if(shielded){shielded=false;immune=1.5;sfx(780,.14,'sine',.07);note('Shield blocked the hit!');return}
+  immune=4;
+  me.air=1;me.wallTime=0;
+  if(kind==='shove'){me.vx=(Math.random()<.5?-1:1)*8;me.vy=7;me.ground=false;me.wall=0;me.lock=.3;me.lockSide=0}
+  if(kind==='slow')slowed=2;
+  if(kind==='fog')fogged=2.5;
+  sfx(150,.22,'sawtooth',.07);
+  note(`Your friend used ${ITEMS[kind]} on you!`);
+}
+addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&e.target.id!=='code')useItem()});
+$('use').addEventListener('pointerdown',useItem);
+$('help').onclick=()=>$('keys').hidden=!$('keys').hidden;
+
+// ---------- Online ----------
+let peer=null,conn=null,isHost=false,round=0,scored=false;
+const wins={me:0,them:0};
+const say=t=>$('status').textContent=t;
+const send=m=>{if(conn&&conn.open)conn.send(m)};
+function wire(c){
+  conn=c;
+  c.on('open',()=>{rival.visible=true;$('start').disabled=!isHost;say(isHost?'Friend connected. Press Start race.':'Connected. Waiting for the host to start.')});
+  c.on('data',m=>{
+    if(!m)return;
+    if(m.t==='start'&&!isHost&&LEVELS[m.level]){round=m.round;loadLevel(m.level);begin()}
+    if(m.t==='hit'&&m.round===round)hit(m.kind);
+    if(m.t==='pos'&&[m.x,m.y,m.z].every(Number.isFinite))rivalTo.set(m.x,m.y,m.z);
+    if(m.t==='finish'&&m.round===round&&Number.isFinite(m.time)){theirTime=m.time;result()}
+  });
+  c.on('close',()=>{conn=null;rival.visible=false;$('start').disabled=true;say('Your friend disconnected.');openMenu()});
+}
+function online(id,ready){
+  if(!window.Peer)return say('The online library did not load. Check your connection and refresh.');
+  if(peer)peer.destroy();
+  conn=null;round=0;wins.me=wins.them=0;say('Connecting...');
+  peer=id?new Peer(id):new Peer();
+  peer.on('open',ready);
+  peer.on('error',e=>say(e.type==='peer-unavailable'?'No race with that code. Check it and try again.':`Connection problem (${e.type}). Try again.`));
+}
+$('host').onclick=()=>{
+  const code=Math.random().toString(36).slice(2,7).toUpperCase();isHost=true;
+  online('freerun-race-'+code,()=>{say(`Your code is ${code}. Send it to your friend and keep this tab open.`);
+    peer.on('connection',c=>{if(conn&&conn.open)c.close();else wire(c)})});
+};
+$('join').onclick=()=>{
+  const code=$('code').value.trim().toUpperCase();if(!code)return say('Type the code first.');
+  isHost=false;online(null,()=>wire(peer.connect('freerun-race-'+code)));
+};
+$('start').onclick=()=>{
+  if(round)level=(level+1)%LEVELS.length;
+  round++;loadLevel(level);send({t:'start',level,round});begin();
+};
+$('solo').onclick=()=>{if(myTime!==null)loadLevel((level+1)%LEVELS.length);begin()};
+function openMenu(){mode='menu';$('menu').hidden=false;$('big').textContent='';document.exitPointerLock?.()}
+function begin(){
+  reset();myTime=theirTime=null;scored=false;countdown=3;mode='count';
+  rivalTo.set(1.5,0,-3);rival.position.copy(rivalTo);
+  $('menu').hidden=true;document.activeElement?.blur();lock();
+}
+function result(){
+  if(myTime===null){$('big').textContent='Friend finished!';time>1&&setTimeout(()=>{if(mode==='race')$('big').textContent=''},1500);return}
+  let text=`${LEVELS[level][0]} finished in ${myTime.toFixed(2)}s.`;
+  if(conn&&theirTime===null)text+=' Waiting for your friend.';
+  else if(conn){
+    if(!scored){scored=true;if(myTime<theirTime)wins.me++;else if(theirTime<myTime)wins.them++}
+    text=`${myTime<theirTime?'You win!':'You lose.'} You ${myTime.toFixed(2)}s, friend ${theirTime.toFixed(2)}s. Score ${wins.me} to ${wins.them}.`;
+    if(isHost)$('start').textContent='Next level';
+  }else $('solo').textContent='Practice next level';
+  openMenu();say(text);
+}
+
+function renderEffects(){
+  const pills=[];
+  if(shielded)pills.push('SHIELD');
+  if(immune>0)pills.push(`IMMUNE ${immune.toFixed(1)}s`);
+  if(slowed>0)pills.push(`SLOW ${slowed.toFixed(1)}s`);
+  if(fogged>0)pills.push(`FOG ${fogged.toFixed(1)}s`);
+  $('effects').innerHTML=pills.map(p=>`<span class="pill">${p}</span>`).join('');
+}
+
+// ---------- Simulation ----------
+function update(dt){
+  if(mode==='count'){countdown-=dt;jumpBuf=slideQueued=0;$('big').textContent=Math.ceil(countdown);if(countdown<=0){mode='race';$('big').textContent='GO!';sfx(620,.14,'triangle',.06)}return}
+  if(mode!=='race')return;
+  time+=dt;if(time>.8&&$('big').textContent==='GO!')$('big').textContent='';
+  const f=(keys.KeyW?1:0)-(keys.KeyS?1:0)-stickMove.y, s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+stickMove.x;
+  const sin=Math.sin(me.yaw),cos=Math.cos(me.yaw),len=Math.max(1,Math.hypot(f,s));
+  const wx=(s*cos-f*sin)/len, wz=(-s*sin-f*cos)/len;
+  const speed=Math.hypot(me.vx,me.vz);
+
+  if(slideQueued)me.buffer=.35;
+  slideQueued=false;me.buffer-=dt;me.cool-=dt;
+  if(me.buffer>0&&me.ground&&speed>6&&me.slide<=0&&me.cool<=0){
+    const v=Math.max(speed,Math.min(19,speed+4));
+    me.vx*=v/speed;me.vz*=v/speed;me.slide=1.1;me.cool=.45;me.buffer=0;
+    sfx(260,.08,'sine',.04);
+  }
+  me.slide-=dt;
+  if(!crouching())me.slide=Math.min(me.slide,0);
+  if(me.slide>0||crouching())me.tall=.8;
+  else if(!boxes.some(b=>overlap(b,1.7)))me.tall=1.7;
+
+  if(me.ground){
+    coyote=.12;
+    const top=me.tall<1?5:10, now=Math.hypot(me.vx,me.vz);
+    if(me.slide>0||(now>top+.5&&(f||s)&&me.tall>1)){
+      const next=Math.max(0,now-(me.on?.boost?0:me.slide>0?3:5)*dt);
+      me.vx+=wx*20*dt;me.vz+=wz*20*dt;
+      const l=Math.hypot(me.vx,me.vz)||1;me.vx*=next/l;me.vz*=next/l;
+    }else{
+      const t=Math.min(1,(me.tall<1?4:14)*dt);
+      me.vx+=(wx*top-me.vx)*t;me.vz+=(wz*top-me.vz)*t;
+    }
+  }else{
+    coyote-=dt;
+    me.vx+=wx*24*dt;me.vz+=wz*24*dt;
+    const now=Math.hypot(me.vx,me.vz),cap=Math.max(10,speed);
+    if(now>cap){me.vx*=cap/now;me.vz*=cap/now}
+  }
+
+  me.lock-=dt;me.wall=0;
+  if(!me.ground&&f>.3&&me.wallTime<2)for(const side of [-1,1]){
+    if(me.lock>0&&side===me.lockSide)continue;
+    if(boxes.some(b=>b.wall&&overlap(b,me.tall,me.x+side*.35)))me.wall=side;
+  }
+  if(me.wall){
+    if(!me.wallTime)me.vy=Math.max(me.vy,2);
+    me.wallTime+=dt;me.air=1;me.vx=me.wall*2;
+    if(me.vz>-10)me.vz=Math.max(-10,me.vz-30*dt);
+  }
+
+  jumpBuf-=dt;
+  if(jumpBuf>0){
+    if(me.wall){me.vy=8.5;me.vx=-me.wall*9;me.vz=Math.max(-20,me.vz-1.5);me.lock=.45;me.lockSide=me.wall;me.wall=0;me.wallTime=0;jumpBuf=0;sfx(480,.1,'triangle',.06)}
+    else if(coyote>0){me.vy=8.5;me.ground=false;coyote=0;me.slide=0;jumpBuf=0;sfx(380,.1,'triangle',.05)}
+    else if(me.air>0){me.vy=8.5;me.air--;if(f||s){const v=Math.max(10,speed);me.vx=wx*v;me.vz=wz*v}jumpBuf=0;sfx(520,.1,'sine',.05)}
+  }
+
+  slowed=Math.max(0,slowed-dt);fogged=Math.max(0,fogged-dt);immune=Math.max(0,immune-dt);landThump=Math.max(0,landThump-dt*.9);boostSfx=Math.max(0,boostSfx-dt);
+  if(me.ground&&me.on?.boost){
+    const v=Math.hypot(me.vx,me.vz);
+    if(v<20){me.vz-=45*dt}
+    if(boostSfx<=0){sfx(720,.08,'sawtooth',.03);boostSfx=.22}
+  }
+  for(const o of orbs){
+    if(!o.m.visible){
+      o.respawn-=dt;
+      if(o.respawn<=0)o.m.visible=true;
+      continue;
+    }
+    if(!held&&Math.hypot(o.m.position.x-me.x,o.m.position.z-me.z)<1.6&&Math.abs(o.m.position.y-me.y-1)<2){
+      o.m.visible=false;o.respawn=14;held=o.kind;sfx(640,.1,'sine',.06);showItem();
+    }
+  }
+  const drag=slowed>0?.65:1;
+  me.vy=Math.max(-30,me.vy-(me.wall?5:22)*dt);
+  moveAxis('x',me.vx*drag,dt);moveAxis('z',me.vz*drag,dt);
+  me.ground=false;moveAxis('y',me.vy,dt);
+  if(me.ground){me.air=1;me.wallTime=0;me.lock=0}
+
+  checks.forEach((c,i)=>{if(i>saved&&me.ground&&me.z<c.z&&Math.abs(me.y-c.y)<.1){saved=i;sfx(590,.12,'sine',.05)}});
+  if(me.y<checks[saved].y-9||keys.KeyR)respawn();
+  if(me.z<FINISH&&me.y>h-1){myTime=time;mode='done';sfx(880,.28,'triangle',.07);send({t:'finish',time});result()}
+  renderEffects();
+}
+
+// ---------- Loop ----------
+let prev=0,acc=0,sent=0;
+function frame(now){
+  const dt=Math.min((now-prev)/1000,.1);prev=now;acc+=dt;
+  while(acc>=1/120){update(1/120);acc-=1/120}
+  if(now-sent>50){sent=now;send({t:'pos',x:me.x,y:me.y,z:me.z})}
+  rival.position.lerp(rivalTo,.3);
+  for(const o of orbs)o.m.rotation.y+=dt*2;
+  scene.fog.near=fogged>0?3:120;scene.fog.far=fogged>0?28:520;
+  me.tilt+=(me.wall*.22-me.tilt)*.15;
+  const spd=Math.hypot(me.vx,me.vz);
+  const fovTarget=90+Math.min(18,Math.max(0,spd-10)*1.1)+(me.wall?4:0);
+  fovCur+=(fovTarget-fovCur)*.14;
+  if(Math.abs(camera.fov-fovCur)>.05){camera.fov=fovCur;camera.updateProjectionMatrix()}
+  camera.position.set(me.x,me.y+me.tall-.15-landThump,me.z);
+  camera.rotation.set(me.pitch,me.yaw,me.tilt);
+  $('clock').textContent=`${time.toFixed(1)}s`;
+  const ahead=me.z-rivalTo.z;
+  $('gap').textContent=conn&&mode==='race'?`Friend ${Math.abs(ahead).toFixed(0)}m ${ahead>0?'ahead':'behind'}`:`${Math.max(0,me.z-FINISH).toFixed(0)}m to go`;
+  $('speed').textContent=`${spd.toFixed(0)} m/s  Wins ${wins.me}-${wins.them}`;
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
