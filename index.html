@@ -35,6 +35,8 @@ input{width:130px;text-align:center;text-transform:uppercase}
 #ability:disabled{opacity:.35;border-color:#fff6}
 #ability svg,#item svg{width:100%;height:100%;display:block;pointer-events:none}
 #item{position:fixed;left:50%;top:14%;width:72px;height:72px;margin-left:-36px;pointer-events:none}
+#lock{position:fixed;left:-22px;top:-22px;width:44px;height:44px;border:3px solid;border-radius:50%;box-shadow:0 0 0 2px #0008;pointer-events:none}
+#lock[hidden]{display:none}
 #rush{position:fixed;inset:0;pointer-events:none;opacity:0;
 background:repeating-conic-gradient(from 0deg,#fff0 0deg 5deg,#fff9 5.4deg,#fff0 5.8deg 11deg);
 -webkit-mask-image:radial-gradient(ellipse at center,#0000 45%,#000 90%);mask-image:radial-gradient(ellipse at center,#0000 45%,#000 90%)}
@@ -52,7 +54,7 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
 <body>
 <div id="rush"></div><div id="hud"><span id="clock"></span><span id="gap"></span><span id="speed"></span></div>
 <div id="big"></div>
-<div id="item"></div><button id="ability" aria-label="Use ability" disabled></button>
+<div id="item"></div><div id="lock" hidden></div><button id="ability" aria-label="Use ability" disabled></button>
 <div class="touch"><div id="stick"><div id="knob"></div></div><button id="slide">Slide</button><button id="jump">Jump</button></div>
 <div id="menu">
   <h1>Freerun Race</h1>
@@ -76,6 +78,9 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
     <tr><td>Slide-jump boost</td><td colspan="2">Jump during a slide or just after it</td></tr>
     <tr><td>Jump pad</td><td colspan="2">Run onto a pink pad</td></tr>
     <tr><td>Use ability</td><td>E or click</td><td>Icon, top right</td></tr>
+    <tr><td>Homing missile</td><td colspan="2">Look at a runner until the red ring shows, then fire. Slows only that runner</td></tr>
+    <tr><td>Grappling hook</td><td colspan="2">Pulls you to the runner or orange wall in the yellow ring. Jump to let go with your speed</td></tr>
+    <tr><td>Boost</td><td colspan="2">A quick burst of speed. Yellow boost tiles are even stronger</td></tr>
     <tr><td>Back to checkpoint</td><td>R</td><td>Fall off</td></tr>
   </table>
 </div>
@@ -293,10 +298,10 @@ const forkLeap=(m=1)=>{plat(-9*m,3,9);plat(-14*m,16,9);plat(-9*m,29,8);plat(4*m,
 // split C: a high narrow beam, or a low slide lane with ground gaps
 const forkHigh=(m=1)=>{plat(4*m,4,4,3,1.1);plat(5*m,12,25,1.2,2);plat(-5*m,4,13,5);plat(-5*m,22,13,5);beam(-5*m,11,5);beam(-5*m,29,5);z-=40;pad()};
 
-const boost=(x,from,len)=>{box(x,h-.5,z-from-len/2,4,1,len,0xffe14d,'boost').boost=true};
-// split D: easy platforms with small gaps, or tiny pillars that pay off with a boost lane
+const boost=(x,from)=>{box(x,h-.5,z-from-2,4,1,4,0xffe14d,'boost').boost=true}; // one strong 4 m tile
+// split D: easy platforms with small gaps, or tiny pillars that pay off with a boost tile
 const gauntlet=(m=1)=>{for(const from of [4,14,24,34,44])plat(-9*m,from,11);
-  plat(6*m,5,4.5,3.5);plat(8.5*m,13,4.5,3.5);plat(5.5*m,21,4.5,3.5);boost(7*m,28,29);z-=60;pad()};
+  plat(6*m,5,4.5,3.5);plat(8.5*m,13,4.5,3.5);plat(5.5*m,21,4.5,3.5);boost(7*m,28);plat(7*m,32,25);z-=60;pad()};
 const LEVELS=[
   ['Rooftops',0x87b8ee,[flowRun,gaps,triple,columns,leap,()=>forkRun(),()=>gauntlet(),climb,slide,roller,walls]],
   ['Sunset works',0xffa978,[slide,()=>forkLeap(),flowRun,()=>leap(-1),()=>columns(-1),()=>triple(-1),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag,roller]],
@@ -330,7 +335,9 @@ function trophy(y,sz){
   add(new THREE.TorusGeometry(6,.5,8,32),gold,18).rotation.x=Math.PI/2;
   for(const side of [-1,1])metal(shape(new THREE.TorusGeometry(3,.6,8,24),gold,curveX(sz)+side*6,y+14.5,sz));
 }
-const ITEMS={missile:'Homing Missile',freeze:'Freeze',grapple:'Grappling Hook'};
+const ITEMS={missile:'Homing Missile',boost:'Boost',grapple:'Grappling Hook'};
+// ability tuning: distances in metres, speeds in m/s
+const MISSILE_RANGE=50,HOOK_RANGE=45,HOOK_SPEED=26,BOOST_TILE=28,BOOST_ITEM=21;
 function pickups(){
   orbs=checks.slice(1).map((c,i)=>{
     const kind=Object.keys(ITEMS)[i%3],color=[0xff573d,0x69d7ff,0xffd166][i%3],m=new THREE.Mesh(new THREE.OctahedronGeometry(.6),new THREE.MeshPhongMaterial({color,emissive:color,emissiveIntensity:.45,flatShading:true}));
@@ -426,12 +433,12 @@ abilityPulse.rotation.x=Math.PI/2;abilityPulse.visible=false;scene.add(abilityPu
 let pulseTime=0;
 function pulse(color){abilityPulse.material.color.setHex(color);abilityPulse.visible=true;pulseTime=.65;abilityPulse.scale.setScalar(.5);abilityPulse.material.opacity=.95;}
 const liveProjectiles=[];
-function makeProjectile(color,origin,target,kind){
+function makeProjectile(color,origin,target,victim){
   const g=new THREE.Group();
   g.add(new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),new THREE.MeshBasicMaterial({color})));
   const glow=new THREE.Mesh(new THREE.SphereGeometry(.38,10,8),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.28}));
   g.add(glow);scene.add(g);g.position.copy(origin);
-  liveProjectiles.push({group:g,target:target.clone(),kind,life:1.1});
+  liveProjectiles.push({group:g,target:target.clone(),victim,round,life:4});
 }
 
 let me,mode='menu',time=0,countdown=0,myTime=null,saved=0;
@@ -439,7 +446,7 @@ function reset(){
   saved=0;
   me={x:0,y:0,z:-3,vx:0,vy:0,vz:0,yaw:0,pitch:0,tall:1.7,air:1,ground:false,wall:0,wallTime:0,lock:0,lockSide:0,slide:0,cool:0,buffer:0,tilt:0,coyote:.12,extra:0,grace:0,onWall:0,jumpBuf:0,eye:1.55,step:0,land:0,landV:0};
   place(0);
-  time=0;held=null;$('ability').innerHTML='';$('ability').disabled=true;slowed=fogged=immune=0;me.grappleTime=0;me.grappleTarget=null;for(const o of orbs)o.m.visible=true;
+  time=0;held=null;$('ability').innerHTML='';$('ability').disabled=true;slowed=fogged=immune=0;me.hook=null;for(const o of orbs)o.m.visible=true;
 }
 // The simulation runs in fixed 1/120 s steps. The camera glides between the last two steps, so motion is even at any refresh rate.
 const view={x:0,y:0,z:0,tilt:0},viewWas={x:0,y:0,z:0,tilt:0},calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -466,7 +473,7 @@ function moveAxis(a,v,dt){
   }
 }
 function respawn(){
-  me.vx=me.vy=me.vz=0;me.yaw=0;me.jumpBuf=0;me.grappleTime=0;me.grappleTarget=null;me.slide=0;me.tall=1.7;me.wall=0;me.extra=me.grace=me.onWall=me.wallTime=0;place(0);
+  me.vx=me.vy=me.vz=0;me.yaw=0;me.jumpBuf=0;me.hook=null;me.slide=0;me.tall=1.7;me.wall=0;me.extra=me.grace=me.onWall=me.wallTime=0;place(0);
 }
 
 // ---------- Input ----------
@@ -508,37 +515,53 @@ for(const t of ['pointerup','pointercancel','pointerleave'])$('slide').addEventL
 const svg=(c,d)=>`<svg viewBox="0 0 48 48" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const ICONS={
   missile:svg('#ff573d','<path d="M30 7c6-2 11-2 11-2s0 5-2 11L26 30l-8-8z" fill="#ff573d"/><path d="M19 21l-9 1-4 6 10 1M27 29l-1 9-6 4-1-10M13 35l-7 7"/>'),
-  freeze:svg('#69d7ff','<path d="M24 4v40M7 14l34 20M7 34l34-20M18 7l6 6 6-6M18 41l6-6 6 6"/>'),
+  boost:svg('#69d7ff','<path d="M9 25l15-15 15 15M9 39l15-15 15 15"/>'),
   grapple:svg('#ffd166','<circle cx="24" cy="9" r="5"/><path d="M24 14v26M10 27c0 8 6 13 14 13s14-5 14-13M10 27l-4 6M10 27l6 4M38 27l4 6M38 27l-6 4"/>')
 };
 function note(kind){$('item').innerHTML=ICONS[kind];clearTimeout(note.t);note.t=setTimeout(()=>$('item').innerHTML='',1200)}
 const showItem=()=>{$('ability').innerHTML=held?ICONS[held]:'';$('ability').disabled=!held;$('ability').setAttribute('aria-label',held?ITEMS[held]:'No ability')};
+// the runner closest to the middle of your view, if any is close enough
+function aimAt(kind){
+  const eye=new THREE.Vector3(me.x,me.y+1.5,me.z),cp=Math.cos(me.pitch),dir=new THREE.Vector3(-Math.sin(me.yaw)*cp,Math.sin(me.pitch),-Math.cos(me.yaw)*cp);
+  let best=null,score=-9;
+  const consider=(point,id,range,cone)=>{
+    const to=point.clone().sub(eye),d=to.length(),dot=to.dot(dir)/Math.max(.001,d);
+    if(d>range||d<3||dot<cone)return;
+    if(dot-d*.003>score){score=dot-d*.003;best={point,id}}
+  };
+  if(online())for(const [id,p] of remotePlayers)if(p.group.visible)consider(p.target.clone().setY(p.target.y+1),id,kind==='missile'?MISSILE_RANGE:HOOK_RANGE,.8);
+  if(best||kind!=='grapple')return best;
+  for(const b of boxes)if(b.wall){ // no runner: look for an orange wall ahead
+    const x=b.x+(me.x<b.x?-1:1)*(b.w/2+R+.05),y=Math.max(b.y-b.h/2+1,Math.min(b.y+b.h/2-2,me.y+1.5));
+    for(const pz of [b.z+b.d/2-2,b.z,b.z-b.d/2+3])if(me.z-pz>5)consider(new THREE.Vector3(x,y,pz),null,HOOK_RANGE,.75);
+  }
+  return best;
+}
+function flash(text){$('big').textContent=text;clearTimeout(flash.t);flash.t=setTimeout(()=>{if($('big').textContent===text)$('big').textContent=''},700)}
+function sendHit(to,kind){
+  const m={t:'hit',kind,round,to};
+  if(isHost){const c=hostConnections.find(c=>c.playerId===to);if(c&&c.open)c.send(m)}else send(m);
+}
 function useItem(){
   if(mode!=='race'||!held)return;
-  const kind=held;held=null;showItem();
-  const origin=new THREE.Vector3(me.x,me.y+me.tall*.72,me.z-.4);
-  const opponents=[...remotePlayers.values()].filter(r=>r.group.visible);
-  let target=new THREE.Vector3(me.x,me.y+1,me.z-24);
-  if(opponents.length){
-    opponents.sort((a,b)=>a.target.distanceTo(origin)-b.target.distanceTo(origin));
-    target.copy(opponents[0].target).add(new THREE.Vector3(0,1,0));
+  const kind=held,aim=kind==='boost'?null:aimAt(kind);
+  if(kind!=='boost'&&!aim)return flash('No target');   // you keep the ability
+  held=null;showItem();
+  if(kind==='missile')makeProjectile(0xff573d,new THREE.Vector3(me.x,me.y+1.2,me.z),aim.point,aim.id);
+  if(kind==='boost'){
+    const v=Math.hypot(me.vx,me.vz),now=Math.min(25,Math.max(BOOST_ITEM,v+6)),dx=v>2?me.vx/v:-Math.sin(me.yaw),dz=v>2?me.vz/v:-Math.cos(me.yaw);
+    me.vx=dx*Math.max(v,now);me.vz=dz*Math.max(v,now);me.extra=Math.max(me.extra,now-15);pulse(0x69d7ff);
   }
-  if(kind==='missile'){
-    makeProjectile(0xff573d,origin,target,'missile');
-    if(online())later(650,()=>send({t:'hit',kind:'missile',round}));
-  }else if(kind==='freeze'){
-    makeProjectile(0x69d7ff,origin,target,'freeze');
-    if(online())later(250,()=>send({t:'hit',kind:'freeze',round}));
-  }else if(kind==='grapple'){
-    makeProjectile(0xffd166,origin,target,'grapple');
-    me.grappleTarget=target.clone();me.grappleTime=.85;
+  if(kind==='grapple'){
+    me.hook={id:aim.id,point:aim.point,time:2.2};me.vy=Math.max(me.vy,4);me.ground=false;me.slide=0;
+    if(aim.id)sendHit(aim.id,'grapple');
   }
 }
 function hit(kind){
-  if(mode!=='race'||immune>0||!Object.keys(ITEMS).includes(kind))return;
-  immune=2.2;
-  if(kind==='missile'){me.vx*=.45;me.vz*=.45;me.vy=Math.max(me.vy,3.2);me.ground=false;slowed=1.1;}
-  if(kind==='freeze'){slowed=1.8;me.vx*=.35;me.vz*=.35;me.vy=Math.min(me.vy,0);}
+  if(mode!=='race'||immune>0)return;
+  if(kind==='missile'){immune=2.2;me.vx*=.35;me.vz*=.35;me.extra=0;me.hook=null;me.vy=Math.max(me.vy,3.2);me.ground=false;slowed=1.4;}
+  else if(kind==='grapple'){immune=1.2;me.vx*=.65;me.vz*=.65;slowed=.5;}
+  else return;
   note(kind);
 }
 addEventListener('keydown',e=>{if(e.code==='KeyE'&&!e.repeat&&e.target.id!=='code')useItem()});
@@ -659,7 +682,7 @@ function hostWire(c){ // called for every guest, direct or relayed
     if(!m||!hostConnections.includes(c))return;c.last=performance.now();
     const pass=()=>{for(const o of hostConnections)if(o!==c&&o.open)o.send(m)};
     if(m.t==='pos'&&[m.x,m.y,m.z].every(Number.isFinite))playerStates.set(c.playerId,{id:c.playerId,slot:c.playerSlot,x:m.x,y:m.y,z:m.z,r:+m.r||0});
-    if(m.t==='hit'&&m.round===round){hit(m.kind);pass()}
+    if(m.t==='hit'&&m.round===round){if(m.to==='host')hit(m.kind);else sendHit(m.to,m.kind)}
     if(m.t==='finish'&&m.round===round&&Number.isFinite(m.time)){m.id=c.playerId;pass();friendFinished(m)}
   });
   c.on('close',()=>{
@@ -679,7 +702,7 @@ function guestWire(c){
     if(m.t==='welcome'){playerId=m.id;playerSlot=m.slot}
     if(m.t==='full'){closeOnline();say('That race already has 4 players.')}
     if(m.t==='start'&&LEVELS[m.level]){round=m.round;loadLevel(m.level);begin(false)}
-    if(m.t==='hit'&&m.round===round)hit(m.kind);
+    if(m.t==='hit'&&m.round===round&&m.to===playerId)hit(m.kind);
     if(m.t==='players')updateRemoteList(m.players);
     if(m.t==='finish'&&m.round===round&&Number.isFinite(m.time))friendFinished(m);
   });
@@ -820,7 +843,7 @@ function update(dt){
     }
   }else{
     me.vx+=wx*19*dt;me.vz+=wz*19*dt;
-    const now=Math.hypot(me.vx,me.vz),cap=(me.grappleTime>0?19:15)+me.extra;
+    const now=Math.hypot(me.vx,me.vz),cap=15+me.extra;
     if(now>cap){me.vx*=cap/now;me.vz*=cap/now}
   }
 
@@ -847,36 +870,39 @@ function update(dt){
   if(me.wall)me.onWall=1;
   else if(me.onWall){                               // ran or let go off the wall: boost
     me.onWall=0;
-    if(!me.ground&&me.wallTime>.15){me.extra=3;me.vz-=3}
+    if(!me.ground&&me.wallTime>.15){me.extra=Math.max(me.extra,3);me.vz-=3}
+  }
+  if(me.hook){ // reel in towards the wall or runner; jump lets go early and keeps the speed
+    const H=me.hook,p=H.id&&remotePlayers.get(H.id);H.time-=dt;
+    if(p&&p.group.visible)H.point.set(p.target.x,p.target.y+1,p.target.z);
+    const dx=H.point.x-me.x,dy=H.point.y-me.y-(H.id?.5:0),dz=H.point.z-me.z,d=Math.max(.01,Math.hypot(dx,dy,dz)),k=1-Math.exp(-9*dt);
+    me.extra=Math.max(me.extra,HOOK_SPEED-15);me.air=1;me.wallTime=0;me.lock=0;
+    if(d<(H.id?4:2)||H.time<=0||jumpQueued){
+      if(d<5){me.vz=Math.min(me.vz,-HOOK_SPEED*.85);me.vy=Math.max(me.vy,3)}
+      me.hook=null;
+    }else{me.vx+=(dx/d*HOOK_SPEED-me.vx)*k;me.vy+=(dy/d*HOOK_SPEED-me.vy)*k;me.vz+=(dz/d*HOOK_SPEED-me.vz)*k}
   }
   if(jumpQueued){me.jumpBuf=.13;jumpQueued=false}else me.jumpBuf-=dt;   // a slightly early press still counts on landing
   if(me.jumpBuf>0){
     const had=me.jumpBuf;me.jumpBuf=0;
-    if(me.wall){me.vy=7.8;me.vx=-me.wall*9;me.vz=Math.max(-20,Math.min(me.vz,0)-3.5);me.extra=3;me.onWall=0;me.lock=.45;me.lockSide=me.wall;me.wall=0;me.wallTime=0}
+    if(me.wall){me.vy=7.8;me.vx=-me.wall*9;me.vz=Math.min(me.vz,Math.max(-20,Math.min(me.vz,0)-3.5));me.extra=Math.max(me.extra,3);me.onWall=0;me.lock=.45;me.lockSide=me.wall;me.wall=0;me.wallTime=0}
     else if(me.ground||me.coyote>0){me.vy=7.8;
       const v=Math.hypot(me.vx,me.vz);
-      if(me.grace>0&&v>6){me.extra=3;me.vx*=(v+3)/v;me.vz*=(v+3)/v;me.grace=0}   // slide-jump boost
+      if(me.grace>0&&v>6){me.extra=Math.max(me.extra,3);me.vx*=(v+3)/v;me.vz*=(v+3)/v;me.grace=0}   // slide-jump boost
       me.slide=0;me.ground=false;me.coyote=0}   // forgiving coyote-time jump; slide momentum carries through
     else if(me.air>0){me.vy=7.3;me.air--;if(f||s){const v=Math.min(15+me.extra,Math.max(10.5,speed+1));me.vx=me.vx*.35+wx*v*.65;me.vz=me.vz*.35+wz*v*.65}}
     else me.jumpBuf=had;
   }
   slowed-=dt;fogged-=dt;immune-=dt;
-  if(me.ground&&me.on.boost){const v=Math.hypot(me.vx,me.vz);if(v<16){me.vz-=24*dt}}
+  if(me.ground&&me.on.boost){me.vz=Math.min(me.vz,-BOOST_TILE);me.vx*=.9;me.extra=Math.max(me.extra,BOOST_TILE-15)}
   for(const o of orbs)if(o.m.visible&&!held&&Math.hypot(o.m.position.x-me.x,o.m.position.z-me.z)<1.6&&Math.abs(o.m.position.y-me.y-1)<2){o.m.visible=false;held=o.kind;showItem()}
-  if(me.grappleTime>0&&me.grappleTarget){
-    me.grappleTime-=dt;
-    const dx=me.grappleTarget.x-me.x,dz=me.grappleTarget.z-me.z,dy=me.grappleTarget.y-me.y;
-    const d=Math.max(1,Math.hypot(dx,dy,dz));
-    me.vx+=dx/d*22*dt;me.vz+=dz/d*22*dt;me.vy+=dy/d*14*dt;
-    if(me.grappleTime<=0)me.grappleTarget=null;
-  }
   const drag=slowed>0?.65:1;
   me.vy=Math.max(-24,me.vy-(me.wall?4.5:17.5)*dt);
   moveAxis('x',me.vx*drag,dt);moveAxis('z',me.vz*drag,dt);
   me.ground=false;moveAxis('y',me.vy,dt);
   if(me.ground){me.air=1;me.wallTime=0;me.lock=0}
   if(me.ground&&me.on.jump){me.vy=13;me.ground=false;me.coyote=0;me.slide=0;me.grace=0}
-  const finalSpeed=Math.hypot(me.vx,me.vz),speedLimit=(me.grappleTime>0?19:15)+me.extra;
+  const finalSpeed=Math.hypot(me.vx,me.vz),speedLimit=15+me.extra;
   if(finalSpeed>speedLimit){me.vx*=speedLimit/finalSpeed;me.vz*=speedLimit/finalSpeed}
 
   checks.forEach((c,i)=>{if(i>saved&&me.ground&&me.z<c.z&&Math.abs(me.y-c.y)<.1)saved=Math.max(saved,i)});
@@ -897,20 +923,26 @@ function adapt(ms){
   renderer.setPixelRatio(Math.min(devicePixelRatio,[2,1.5,1.2,1,.8][quality]));
   if(quality>=3&&sun.castShadow)sun.castShadow=false;
 }
+const rope=new THREE.Mesh(new THREE.BoxGeometry(.06,.06,1),new THREE.MeshBasicMaterial({color:0xffd166}));rope.visible=false;rope.frustumCulled=false;scene.add(rope);
+function drawAim(){
+  rope.visible=!!me.hook&&mode==='race';
+  if(rope.visible){const a=camera.position.clone();a.y-=.45;const b=me.hook.point;rope.position.copy(a).add(b).multiplyScalar(.5);rope.scale.z=a.distanceTo(b);rope.lookAt(b)}
+  const aim=mode==='race'&&held&&held!=='boost'?aimAt(held):null,el=$('lock');
+  el.hidden=!aim;
+  if(aim){const p=aim.point.clone().project(camera);el.style.transform=`translate(${(p.x*.5+.5)*innerWidth}px,${(.5-p.y*.5)*innerHeight}px)`;el.style.color=held==='missile'?'#ff573d':'#ffd166'}
+}
 function frame(now){
   const dt=Math.min(Math.max(0,now-prev)/1000,.1);adapt(now-prev);prev=now;acc+=dt;
   while(acc>=1/120){update(1/120);smoothView(1/120);acc-=1/120}
   moveRemotes(now,dt);
   for(let i=liveProjectiles.length-1;i>=0;i--){
     const p=liveProjectiles[i];p.life-=dt;
-    if(p.kind==='missile'){
-      const targetPlayer=[...remotePlayers.values()].find(r=>r.group.visible);
-      if(targetPlayer)p.target.lerp(targetPlayer.target,1-Math.exp(-8*dt));
-    }
+    const runner=remotePlayers.get(p.victim);
+    if(runner&&runner.group.visible)p.target.copy(runner.group.position).setY(runner.group.position.y+1);
     const delta=p.target.clone().sub(p.group.position),dist=delta.length();
-    if(dist>.25)p.group.position.add(delta.normalize().multiplyScalar(Math.min(dist,p.kind==='missile'?27:34)*dt));
+    if(dist>.01)p.group.position.add(delta.normalize().multiplyScalar(Math.min(dist,42*dt)));
     p.group.rotation.y+=dt*8;
-    if(p.life<=0||dist<.45){scene.remove(p.group);liveProjectiles.splice(i,1)}
+    if(p.life<=0||dist<1){if(dist<1&&online()&&p.round===round)sendHit(p.victim,'missile');scene.remove(p.group);liveProjectiles.splice(i,1)}
   }
   for(const o of orbs){o.m.rotation.y+=dt*2.8;o.m.rotation.x+=dt*1.4;o.m.position.y=o.baseY+Math.sin(now*.003+o.m.position.z)*.18;}
   if(pulseTime>0){pulseTime-=dt;abilityPulse.position.set(me.x,me.y+.35,me.z);const k=1+(0.65-pulseTime)*5;abilityPulse.scale.setScalar(k);abilityPulse.material.opacity=Math.max(0,pulseTime/.65);if(pulseTime<=0)abilityPulse.visible=false;}
@@ -926,6 +958,7 @@ function frame(now){
   const ahead=lead?me.z-lead.target.z:0;
   hud('gap',lead&&mode==='race'?`Friend ${Math.abs(ahead).toFixed(0)}m ${ahead>0?'ahead':'behind'}`:`${Math.max(0,me.z-FINISH).toFixed(0)}m to go`);
   hud('speed',`${Math.hypot(me.vx,me.vz).toFixed(0)} m/s  Wins ${wins.me}-${wins.them}`);
+  drawAim();
   renderer.render(scene,camera);
   requestAnimationFrame(frame);
 }
