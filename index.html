@@ -81,6 +81,7 @@ h1{text-shadow:0 4px 0 #9c4a00,0 10px 24px #0008;letter-spacing:-1px}
     <tr><td>Slide-jump boost</td><td colspan="2">Jump during a slide or just after it</td></tr>
     <tr><td>Jump pad</td><td colspan="2">Run onto a pink pad</td></tr>
     <tr><td>Restart (practice)</td><td>T</td><td>Restart</td></tr>
+    <tr><td>Climb a ledge</td><td colspan="2">Hit its edge, then jump again</td></tr>
     <tr><td>Use ability</td><td>E or click</td><td>Ability icon</td></tr>
     <tr><td>Back to checkpoint</td><td>R</td><td>Fall off</td></tr>
   </table>
@@ -315,6 +316,10 @@ function moveAxis(a,v,dt){
     const top=b.y+b.h/2;
     if(a!=='y'&&top-me.y<.4){me.y=top;continue}   // hop up small ledges
     const size=a==='x'?b.w:a==='z'?b.d:b.h;
+    if(a!=='y'&&!me.ground&&!b.wall&&top-me.y<=2.7){
+      if(me.ledge&&me.ledge.t>0&&me.ledge.box===b)me.ledge.t=.45;
+      else me.ledge={box:b,axis:a,dir:Math.sign(v),vx:me.vx,vz:me.vz,t:.45};
+    }
     const low=a==='y'?me.tall:R, high=a==='y'?0:R;
     me[a]=v>0?b[a]-size/2-low-.001:b[a]+size/2+high+.001;
     if(a==='y'){if(v<0){me.ground=true;me.on=b}me.vy=0}else me['v'+a]=0;
@@ -322,7 +327,7 @@ function moveAxis(a,v,dt){
 }
 function respawn(){
   const c=checks[saved];
-  me.x=me.vx=me.vy=me.vz=0;me.y=c.y;me.z=c.z-3;me.yaw=0;me.slide=0;me.tall=1.7;me.wall=0;me.extra=me.grace=me.onWall=me.wallTime=0;
+  me.x=me.vx=me.vy=me.vz=0;me.y=c.y;me.z=c.z-3;me.yaw=0;me.slide=0;me.tall=1.7;me.wall=0;me.extra=me.grace=me.onWall=me.wallTime=me.lift=0;me.ledge=null;
 }
 
 // ---------- Input ----------
@@ -577,6 +582,15 @@ function update(dt){
     me.onWall=0;
     if(!me.ground&&me.wallTime>.15){me.extra=3;me.vz-=3}
   }
+  if(me.ledge)me.ledge.t-=dt;
+  me.lift=(me.lift||0)*Math.max(0,1-10*dt);
+  if(jumpQueued&&me.ledge&&me.ledge.t>0&&!me.ground&&!me.wall){
+    const L=me.ledge,top=L.box.y+L.box.h/2,old={x:me.x,y:me.y,z:me.z};
+    me[L.axis]+=L.dir*(R*2+.05);me.y=top+.01;
+    if(top-old.y<=2.7&&!boxes.some(b=>overlap(b,.8))){
+      me.lift=me.y-old.y;me.vx=L.vx*.7;me.vz=L.vz*.7;me.vy=0;me.extra=0;me.ledge=null;jumpQueued=false;sfx.jump();
+    }else Object.assign(me,old);
+  }
   if(jumpQueued){
     if(me.wall||me.ground||me.coyote>0||me.air>0)sfx.jump();
     if(me.wall){me.vy=7.8;me.vx=-me.wall*9;me.vz=Math.max(-20,Math.min(me.vz,0)-3.5);me.extra=3;me.onWall=0;me.lock=.45;me.lockSide=me.wall;me.wall=0;me.wallTime=0}
@@ -637,7 +651,7 @@ function frame(now){
   if(pulseTime>0){pulseTime-=dt;abilityPulse.position.set(me.x,me.y+.35,me.z);const k=1+(0.65-pulseTime)*5;abilityPulse.scale.setScalar(k);abilityPulse.material.opacity=Math.max(0,pulseTime/.65);if(pulseTime<=0)abilityPulse.visible=false;}
   scene.fog.near=fogged>0?3:120;scene.fog.far=fogged>0?28:520;
   me.tilt+=(me.wall*.22-me.tilt)*.15;
-  camera.position.set(me.x,me.y+me.tall-.15,me.z);
+  camera.position.set(me.x,me.y+me.tall-.15-(me.lift||0),me.z);
   camera.rotation.set(me.pitch,me.yaw,me.tilt);
   $('restart').hidden=!canRestart();
   sun.position.set(me.x+14,me.y+26,me.z+10);sun.target.position.set(me.x,me.y,me.z-12);
