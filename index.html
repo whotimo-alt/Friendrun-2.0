@@ -93,8 +93,11 @@ scene.background=new THREE.Color(0x87b8ee);
 scene.fog=new THREE.Fog(0x87b8ee,50,190);
 const camera=new THREE.PerspectiveCamera(90,1,.1,900);
 camera.rotation.order='YXZ';
-scene.add(new THREE.HemisphereLight(0xffffff,0x334466,.9));
-const sun=new THREE.DirectionalLight(0xffffff,.5);sun.position.set(4,9,5);scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xdde8ff,0x4a4238,.7));
+const sun=new THREE.DirectionalLight(0xfff1da,.8);sun.position.set(14,26,10);scene.add(sun,sun.target);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.0008;
+Object.assign(sun.shadow.camera,{left:-35,right:35,top:35,bottom:-35,near:1,far:90});sun.shadow.camera.updateProjectionMatrix();
 function resize(){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()}
 addEventListener('resize',resize);resize();
 document.addEventListener('gesturestart',e=>e.preventDefault(),{passive:false});
@@ -105,10 +108,12 @@ let boxes=[],checks=[],course=null,FINISH=0,z=0,h=0,level=0;
 function curveX(depth){return Math.sin(depth*.018)*5.2 + Math.sin(depth*.041)*1.15}
 function surface(draw){const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');draw(g);
   const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());return t}
-const panelTex=surface(g=>{g.fillStyle='#fff';g.fillRect(0,0,128,128);g.fillStyle='#e4e8ef';g.fillRect(8,8,112,112);
-  g.strokeStyle='#aab4c4';g.lineWidth=5;g.strokeRect(0,0,128,128);g.fillStyle='#9aa5b8';for(const x of [16,112])for(const y of [16,112]){g.beginPath();g.arc(x,y,3,0,7);g.fill()}});
-const wallTex=surface(g=>{g.fillStyle='#fff';g.fillRect(0,0,128,128);g.strokeStyle='#c9c9c9';g.lineWidth=18;
-  for(const y of [-64,0,64,128]){g.beginPath();g.moveTo(0,y);g.lineTo(64,y+40);g.lineTo(128,y);g.stroke()}});
+const grain=(g,n,alpha)=>{for(let i=0;i<n;i++){const v=Math.random()<.5?0:255;g.fillStyle=`rgba(${v},${v},${v},${Math.random()*alpha})`;const r=1+Math.random()*2;g.fillRect(Math.random()*128,Math.random()*128,r,r)}};
+const panelTex=surface(g=>{g.fillStyle='#e6e6e6';g.fillRect(0,0,128,128);grain(g,2600,.22);
+  g.strokeStyle='#0005';g.lineWidth=2;g.strokeRect(0,0,128,128);g.strokeStyle='#0002';g.beginPath();g.moveTo(20,0);g.lineTo(34,46);g.lineTo(28,70);g.stroke()});
+const wallTex=surface(g=>{g.fillStyle='#ddd';g.fillRect(0,0,128,128);
+  for(let x=0;x<128;x+=16){g.fillStyle='#0002';g.fillRect(x,0,5,128);g.fillStyle='#fff5';g.fillRect(x+5,0,2,128)}
+  grain(g,1400,.25);g.fillStyle='#0006';for(const x of [10,74])for(const y of [8,120])g.fillRect(x,y,3,3)});
 // repeat the texture every 4m on every face, whatever the box size
 function tile(geo,w,ht,d){const uv=geo.attributes.uv,size=[[d,ht],[d,ht],[w,d],[w,d],[w,ht],[w,ht]];
   for(let i=0;i<24;i++){const [u,v]=size[i>>2];uv.setXY(i,uv.getX(i)*u/4,uv.getY(i)*v/4)}}
@@ -116,14 +121,14 @@ function box(x,y,bz,w,ht,d,color,wall){
   x+=curveX(bz);
   const geo=new THREE.BoxGeometry(w,ht,d);
   tile(geo,w,ht,d);
-  const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color,map:wall?wallTex:panelTex,emissive:color,emissiveIntensity:wall?.18:0}));
-  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:0x0b1630,transparent:true,opacity:.55})));
-  m.position.set(x,y,bz);course.add(m);
+  const m=new THREE.Mesh(geo,new THREE.MeshPhongMaterial({color,map:wall?wallTex:panelTex,shininess:wall?40:6,specular:wall?0x555555:0x111111}));
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo),new THREE.LineBasicMaterial({color:0x0b1630,transparent:true,opacity:.25})));
+  m.position.set(x,y,bz);m.castShadow=m.receiveShadow=true;course.add(m);
   const b={x,y,z:bz,w,h:ht,d,wall,wallride:!!wall||ht<=1.5};boxes.push(b);return b;
 }
 // place things relative to the end of the course, without moving it
-const plat=(x,from,len,width=4,dy=0)=>box(x,h+dy-.5,z-from-len/2,width,1,len,0xc3cee2);
-const wall=(x,from,len,dy=0)=>box(x,h+dy+2,z-from-len/2,.6,7,len,0xff8a1f,true);
+const plat=(x,from,len,width=4,dy=0)=>box(x,h+dy-.5,z-from-len/2,width,1,len,0x9da2a8);
+const wall=(x,from,len,dy=0)=>box(x,h+dy+2,z-from-len/2,.6,7,len,0xc4661f,true);
 const beam=(x,from,width=4)=>box(x,h+2.3,z-from,width,2,1,0xff3d5a);
 function floor(len,width=8){plat(0,0,len,width);z-=len}
 function pad(len=10){checks.push({z,y:h});box(0,h-.5,z-len/2,12,1,len,0x4fd1a5);z-=len}
@@ -131,7 +136,7 @@ function pad(len=10){checks.push({z,y:h});box(0,h-.5,z-len/2,12,1,len,0x4fd1a5);
 const gaps=()=>{wall(-6.5,2,16);wall(6.5,17,16);for(const [g,x] of [[2.5,1],[3,-2],[3.5,1.5]]){z-=g;plat(x,0,7,6);z-=7}z-=3;pad()};
 const climb=()=>{for(const x of [2,-1,1]){z-=5;h+=1.1;plat(x,0,6,6);z-=6}pad()};
 const flowRun=()=>{ // a fast, mostly level section with broad and narrow choices
-  wall(7,8,18);wall(-7,30,16);
+  wall(7,8,18);wall(-7,30,16);boost(0,4);boost(0,44);
   plat(0,0,18,9);z-=18;
   plat(-3,0,9,4);z-=9;
   plat(2,0,15,7);z-=15;
@@ -143,18 +148,18 @@ const roller=()=>{ // alternating downhill, level and uphill platforms
   }pad();
 };
 
-const slide=()=>{plat(0,0,30,7);beam(0,9,7);beam(0,21,7);z-=30;pad()};
+const slide=()=>{plat(0,0,30,7);boost(0,2);beam(0,9,7);beam(0,21,7);z-=30;pad()};
 const zigzag=()=>{wall(-7.5,6,16);wall(9.5,22,14);for(const x of [-3,4,-1,5,0]){z-=3.2;plat(x,0,6.5,4.5);z-=3.3}z-=5;pad()};
 const walls=()=>{wall(3.5,-2,19);wall(-4,13,22);z-=36;pad()};
 // thick columns over open air: nothing underneath, so ride one and jump across to the next
-const columns=(m=1)=>{for(const [side,from] of [[1,-2],[-1,9],[1,20],[-1,31]])box(3.8*m*side+curveX(z-24)-curveX(z-from-6),h-12,z-from-6,3,35,12,0xff8a1f,true);z-=48;pad(16)};
+const columns=(m=1)=>{for(const [side,from] of [[1,-2],[-1,9],[1,20],[-1,31]])box(3.8*m*side+curveX(z-24)-curveX(z-from-6),h-12,z-from-6,3,35,12,0xc4661f,true);z-=48;pad(16)};
 // jump pad: step on it to be launched
 const jumpPad=(x,from,dy=0)=>{const b=box(x,h+dy+.1,z-from-1,3,.2,2,0xff3df0);b.jump=true;b.wallride=false;
   const a=new THREE.Mesh(new THREE.TorusGeometry(.8,.12,8,24),new THREE.MeshBasicMaterial({color:0xffffff}));a.rotation.x=Math.PI/2;a.position.set(b.x,h+dy+.3,b.z);course.add(a)};
 // wall that lines up with the platforms at distance `at`, even where the course curves
 const lined=(x,from,len,at)=>wall(x+curveX(z-at)-curveX(z-from-len/2),from,len);
 // three paths: stepping platforms in the middle, wall runs on the left, jump pad to a high lane on the right
-const triple=(m=1)=>{for(const from of [4,19,34])plat(0,from,10,3.5);
+const triple=(m=1)=>{boost(0,6);for(const from of [4,19,34])plat(0,from,10,3.5);
   lined(-7*m,-1,20,3);lined(-3.6*m,18,22,22);
   plat(5.5*m,0,6,4);jumpPad(5.5*m,3);plat(5.5*m,14,20,4,3);
   z-=44;pad()};
@@ -164,7 +169,7 @@ const leap=(m=1)=>{plat(0,0,6,8);jumpPad(0,3);plat(0,14,16,6);
   lined(5*m,4,24,7);
   z-=34;pad()};
 // three more routes: a thin beam, side stones, or a jump pad to a high lane
-const cross=(m=1)=>{plat(0,0,8,8);plat(0,11,22,1.5);
+const cross=(m=1)=>{boost(-2,2);plat(0,0,8,8);plat(0,11,22,1.5);
   plat(-6*m,9,6,3);plat(-6*m,20,6,3);plat(-5*m,28,4,3);
   plat(5.5*m,0,6,4);jumpPad(5.5*m,3);plat(5.5*m,14,18,4,3);
   z-=36;pad()};
@@ -175,11 +180,11 @@ const forkLeap=(m=1)=>{plat(-9*m,3,9);plat(-14*m,16,9);plat(-9*m,29,8);plat(4*m,
 // split C: a high narrow beam, or a low slide lane with ground gaps
 const forkHigh=(m=1)=>{plat(4*m,4,4,3,1.1);plat(5*m,12,25,1.2,2);plat(-5*m,4,13,5);plat(-5*m,22,13,5);beam(-5*m,11,5);beam(-5*m,29,5);z-=40;pad()};
 
-const boost=(x,from,len)=>{box(x,h-.5,z-from-len/2,4,1,len,0xffe14d).boost=true;
-  for(let k=3;k<len;k+=5){const a=new THREE.Mesh(new THREE.ConeGeometry(.8,1.6,3),new THREE.MeshBasicMaterial({color:0xff8a1f}));a.rotation.x=-Math.PI/2;a.scale.z=.05;a.position.set(x,h+.05,z-from-k);course.add(a)}};
+const boost=(x,from)=>{const b=box(x,h+.04,z-from-2,3.6,.08,4,0xffc21a);b.boost=true;b.wallride=false;
+  for(const k of [1.2,2.8]){const a=new THREE.Mesh(new THREE.ConeGeometry(.7,1.2,3),new THREE.MeshBasicMaterial({color:0x2b2b2b}));a.rotation.x=-Math.PI/2;a.scale.z=.05;a.position.set(b.x,h+.11,z-from-k);course.add(a)}};
 // split D: easy platforms with small gaps, or tiny pillars that pay off with a boost lane
 const gauntlet=(m=1)=>{for(const from of [4,14,24,34,44])plat(-9*m,from,11);
-  plat(6*m,5,4.5,3.5);plat(8.5*m,13,4.5,3.5);plat(5.5*m,21,4.5,3.5);boost(7*m,28,29);z-=60;pad()};
+  plat(6*m,5,4.5,3.5);plat(8.5*m,13,4.5,3.5);plat(5.5*m,21,4.5,3.5);plat(7*m,28,29);boost(7*m,29);z-=60;pad()};
 const LEVELS=[
   ['Rooftops',0x87b8ee,[cross,flowRun,gaps,triple,columns,leap,()=>forkRun(),()=>gauntlet(),climb,slide,roller,walls]],
   ['Sunset works',0xffa978,[()=>cross(-1),slide,()=>forkLeap(),flowRun,()=>leap(-1),()=>columns(-1),()=>triple(-1),()=>gauntlet(-1),walls,()=>forkHigh(),zigzag,roller]],
@@ -191,17 +196,17 @@ function shape(geo,color,x,y,sz,parent=course){const m=new THREE.Mesh(geo,lam(co
 const cone=(r,ht,c,x,y,sz,sides=7)=>shape(new THREE.ConeGeometry(r,ht,sides),c,x,y+ht/2,sz);
 function scenery(n,end){
   let seed=n*97+5;const rand=()=>(seed=(seed*16807)%2147483647)/2147483647;
-  const G=-35, ground=shape(new THREE.PlaneGeometry(1400,1400),[0x4f9d55,0xe3b866,0xdfe9f5][n],0,G,end/2);
+  const G=-35, ground=shape(new THREE.PlaneGeometry(1400,1400),[0x55704a,0xbfa074,0xc3cedb][n],0,G,end/2);
   ground.rotation.x=-Math.PI/2;
   for(let k=0;k<26;k++){ // mountains or dunes on both sides
     const side=k%2?1:-1,x=side*(75+rand()*90),sz=60-(k/26)*(120-end),r=25+rand()*30,ht=30+rand()*55;
-    if(n===1){const d=shape(new THREE.SphereGeometry(r,10,6),0xd9a050,x,G,sz);d.scale.y=.35;if(k%7===0)cone(22,34,0xc98d3c,x*.8,G,sz-20,4)}
-    else{cone(r,ht,n?0x3b4a78:0x60708c,x,G,sz);cone(r*.35,ht*.35,0xffffff,x,G+ht*.66,sz)}
+    if(n===1){const d=shape(new THREE.SphereGeometry(r,10,6),0xac885c,x,G,sz);d.scale.y=.35;if(k%7===0)cone(22,34,0xc98d3c,x*.8,G,sz-20,4)}
+    else{cone(r,ht,n?0x3b4a78:0x687078,x,G,sz);cone(r*.35,ht*.35,0xffffff,x,G+ht*.66,sz)}
   }
   for(let k=0;k<110;k++){ // trees or cacti
     const x=(rand()<.5?-1:1)*(16+rand()*50),sz=20-rand()*(40-end),s=.7+rand();
-    if(n===1){shape(new THREE.CylinderGeometry(s,s,14*s,6),0x3f7d3a,x,G+7*s,sz);shape(new THREE.BoxGeometry(5*s,1.2*s,1.2*s),0x3f7d3a,x,G+9*s,sz)}
-    else{shape(new THREE.CylinderGeometry(s,s,6,5),0x6b4a2f,x,G+3,sz);cone(5*s,16*s,n?0x2c5a58:0x2f7d43,x,G+5,sz)}
+    if(n===1){shape(new THREE.CylinderGeometry(s,s,14*s,6),0x4a6040,x,G+7*s,sz);shape(new THREE.BoxGeometry(5*s,1.2*s,1.2*s),0x4a6040,x,G+9*s,sz)}
+    else{shape(new THREE.CylinderGeometry(s,s,6,5),0x6b4a2f,x,G+3,sz);cone(5*s,16*s,n?0x2c5a58:0x34543a,x,G+5,sz)}
   }
 }
 function trophy(y,sz){
@@ -479,7 +484,22 @@ function tone(from,to,dur,type='sine',vol=.12){
   g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
   o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+dur);
 }
-const sfx={jump:()=>tone(260,520,.12),wall:()=>tone(140,220,.18,'sawtooth',.06),pad:()=>tone(200,900,.3,'square',.08),pick:()=>{tone(660,990,.12);setTimeout(()=>tone(990,1320,.14),80)}};
+let noiseBuf=null;
+function noise(from,to,dur,vol,type='bandpass',q=.8){
+  if(!audio)return;
+  if(!noiseBuf){noiseBuf=audio.createBuffer(1,audio.sampleRate,audio.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+  const t=audio.currentTime,src=audio.createBufferSource(),f=audio.createBiquadFilter(),g=audio.createGain();
+  src.buffer=noiseBuf;f.type=type;f.Q.value=q;f.frequency.setValueAtTime(from,t);f.frequency.exponentialRampToValueAtTime(to,t+dur);
+  g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(vol,t+dur*.2);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  src.connect(f);f.connect(g);g.connect(audio.destination);src.start(t);src.stop(t+dur);
+}
+const sfx={
+  jump:()=>{noise(500,1100,.16,.12);tone(110,60,.09,'sine',.12)},
+  wall:()=>noise(1800,700,.35,.09,'bandpass',1.5),
+  pad:()=>{tone(120,40,.22,'sine',.35);noise(300,2200,.45,.14)},
+  pick:()=>{noise(3000,4000,.05,.1,'highpass');tone(520,500,.18,'sine',.06)},
+  boost:()=>{tone(90,45,.3,'sine',.3);noise(250,3200,.8,.22)}
+};
 
 function bestTime(t){
   try{const k='freerun-best-'+level,old=Number(localStorage.getItem(k))||0;
@@ -564,7 +584,7 @@ function update(dt){
     jumpQueued=false;
   }
   slowed-=dt;fogged-=dt;immune-=dt;
-  if(me.ground&&me.on.boost){const v=Math.hypot(me.vx,me.vz);if(v<16){me.vz-=24*dt}}
+  if(me.ground&&me.on.boost){if(me.extra<8)sfx.boost();me.extra=10;me.vx*=.5;me.vz=Math.min(me.vz,-24)}
   for(const o of orbs)if(o.m.visible&&!held&&Math.hypot(o.m.position.x-me.x,o.m.position.z-me.z)<1.6&&Math.abs(o.m.position.y-me.y-1)<2){o.m.visible=false;held=o.kind;showItem();sfx.pick()}
   if(me.grappleTime>0&&me.grappleTarget){
     me.grappleTime-=dt;
@@ -616,6 +636,7 @@ function frame(now){
   camera.position.set(me.x,me.y+me.tall-.15,me.z);
   camera.rotation.set(me.pitch,me.yaw,me.tilt);
   $('restart').hidden=!canRestart();
+  sun.position.set(me.x+14,me.y+26,me.z+10);sun.target.position.set(me.x,me.y,me.z-12);
   effects(Math.max(0,dt));dropShadow();sky.position.copy(camera.position);
   $('clock').textContent=`${time.toFixed(1)}s`;
   const ahead=me.z-rivalTo.z;
